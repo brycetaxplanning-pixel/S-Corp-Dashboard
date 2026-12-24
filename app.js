@@ -1,8 +1,8 @@
 // Payroll dashboard for single-member S-corp clients.
 // Data lives in this page's private database (db); proof files in its asset store.
 // All tax math comes from ./engine (same code as the tested server version).
-import * as E from './engine/index.js?v=1798142259';
-import * as store from './store.js?v=1798142259';
+import * as E from './engine/index.js?v=1798142353';
+import * as store from './store.js?v=1798142353';
 
 {
 const app = document.getElementById('app');
@@ -29,7 +29,6 @@ const STEPS = [
   { step: 'ein', label: 'EIN obtained', hint: 'IRS CP 575 letter or EIN confirmation page' },
   { step: '2553_signed', label: 'Form 2553 signed and sent to the IRS', hint: 'Signed Form 2553 and the fax or mail confirmation' },
   { step: '2553_accepted', label: 'Form 2553 accepted by the IRS', hint: 'IRS CP 261 acceptance letter (about 60 days; keep it in progress until it arrives)' },
-  { step: 'f8821', label: 'Form 8821 on file (see their IRS account)', hint: 'Signed 8821 and the CAF confirmation' },
   { step: 'rt6_number', label: 'Florida RT-6 account number', hint: 'Florida DOR registration confirmation or account number letter' },
   { step: 'eftps', label: 'EFTPS: enrolled under your Batch Provider login', hint: 'Signed authorization (e.g. Form 8655) and the IRS confirmation letter' },
   { step: 'w4', label: "Owner's W-4, pay schedule and wage % set", hint: 'Signed W-4; then fill in Settings' },
