@@ -1,8 +1,8 @@
 // Payroll dashboard for single-member S-corp clients.
 // Data lives in this page's private database (db); proof files in its asset store.
 // All tax math comes from ./engine (same code as the tested server version).
-import * as E from './engine/index.js?v=1798142353';
-import * as store from './store.js?v=1798142353';
+import * as E from './engine/index.js?v=1798142435';
+import * as store from './store.js?v=1798142435';
 
 {
 const app = document.getElementById('app');
@@ -34,7 +34,7 @@ const STEPS = [
   { step: 'w4', label: "Owner's W-4, pay schedule and wage % set", hint: 'Signed W-4; then fill in Settings' },
   { step: 'fl_new_hire', label: 'Florida new hire report filed', hint: 'Confirmation from the Florida New Hire Reporting Center (within 20 days of the first paycheck)' },
   { step: 'ssa_bso', label: 'SSA Business Services Online registered', hint: 'BSO registration or activation code letter' },
-  { step: 'efile_service', label: 'E-file service account set up (941/940)', hint: 'Account confirmation' },
+  { step: 'efile_service', label: 'Added as a business in your e-file service (for the 941 and 940)', hint: 'Screenshot of the business in your e-file account' },
   { step: 'statement_link', label: 'Monthly bank statement link sent', hint: 'Screenshot of the message or the Dropbox file request link' },
 ];
 const TABS = [['setup', 'Checklist'], ['calc', 'Calculator'], ['check', 'Monthly check'], ['payroll', 'Run payroll'], ['deadlines', 'Deadlines & proof'], ['books', 'Books'], ['estimates', 'Estimated tax'], ['forms', 'Forms'], ['settings', 'Settings']];
@@ -272,6 +272,7 @@ function firmCard() {
   const done = !!S.data.months['__firm:eftps_batch']?.closed;
   return `<details class="card"${done ? '' : ' open'}><summary>Your firm: one-time setup ${done ? '✓' : ''}</summary>
 <p class="small">Register as an <b>EFTPS Batch Provider</b> so you can make every client's deposits from one login. Each client still gets enrolled under their own EIN (usually with a signed authorization such as Form 8655), and the IRS mails each business a confirmation.</p>
+<p class="small">Also open <b>one</b> account with an e-file service for the 941 and 940. You add each client inside it as a business; clients don't need their own accounts.</p>
 <form data-act="firm" class="row"><button name="a" value="${done ? 'undo' : 'done'}">${done ? 'Mark not done' : 'Mark Batch Provider signup done'}</button></form>
 </details>`;
 }
@@ -372,9 +373,9 @@ function setupTab(c) {
   const sc = onTimeScore(c);
   const label = { open: 'Open', in_progress: 'In progress', done: 'Done', not_needed: 'Not needed' };
   return `<section class="card"><h2>Setup checklist</h2>
-<p class="muted small">A step needs proof to be marked done: an uploaded file, a confirmation number, or the Dropbox path of the document.</p>
-<ul class="steps">${setupFor(c).map((s) => `<li class="step ${h(s.status)}">
-  <div><strong>${h(s.label)}</strong> ${pill(s.status === 'done' ? 'done' : s.status === 'in_progress' ? 'soon' : s.status === 'not_needed' ? '' : 'overdue', label[s.status] || 'Open')}
+<p class="muted small">Do these in order. Tap Update on a step to mark it done with proof.</p>
+<ol class="steps">${setupFor(c).map((s, i) => `<li class="step ${h(s.status)}">
+  <div><strong><span class="num">${i + 1}.</span> ${h(s.label)}</strong> ${pill(s.status === 'done' ? 'done' : s.status === 'in_progress' ? 'soon' : s.status === 'not_needed' ? '' : 'overdue', label[s.status] || 'Open')}
     ${s.status === 'done' ? `<div>${dueTag('', true, s.date)}${s.confirmation ? ` <span class="muted small">· ${h(s.confirmation)}</span>` : ''}</div>` : s.status !== 'not_needed' && s.needBy ? `<div>${dueTag(s.needBy, false).replace('Due', 'Needed by').replace('Overdue · was due', 'Late · was needed by')}</div>` : ''}
     ${s.ref ? `<div class="muted small">Dropbox: ${h(s.ref)}</div>` : ''}
     ${s.note ? `<div class="small">${h(s.note)}</div>` : ''}
@@ -392,7 +393,7 @@ function setupTab(c) {
       <button class="pri">Save</button>
     </form>
   </details>
-</li>`).join('')}</ul></section>
+</li>`).join('')}</ol></section>
 ${filingsChecklist(c)}
 <section class="card"><h2>On-time record</h2>${sc ? `<p class="big">${sc.onTime} of ${sc.total} filings and payments done on or before the due date.</p>` : '<p class="muted">Nothing completed yet.</p>'}</section>`;
 }
