@@ -1,8 +1,8 @@
 // Payroll dashboard for single-member S-corp clients.
 // Data lives in this page's private database (db); proof files in its asset store.
 // All tax math comes from ./engine (same code as the tested server version).
-import * as E from './engine/index.js?v=1798142435';
-import * as store from './store.js?v=1798142435';
+import * as E from './engine/index.js?v=1798142514';
+import * as store from './store.js?v=1798142514';
 
 {
 const app = document.getElementById('app');
@@ -27,15 +27,15 @@ const HEALTH = { overdue: 'Overdue', soon: 'Due soon', ok: 'Upcoming', done: 'On
 const COLOR = { red: 'Needs attention', yellow: 'Coming up', green: 'On track', gray: 'Not active' };
 const STEPS = [
   { step: 'ein', label: 'EIN obtained', hint: 'IRS CP 575 letter or EIN confirmation page' },
-  { step: '2553_signed', label: 'Form 2553 signed and sent to the IRS', hint: 'Signed Form 2553 and the fax or mail confirmation' },
-  { step: '2553_accepted', label: 'Form 2553 accepted by the IRS', hint: 'IRS CP 261 acceptance letter (about 60 days; keep it in progress until it arrives)' },
-  { step: 'rt6_number', label: 'Florida RT-6 account number', hint: 'Florida DOR registration confirmation or account number letter' },
-  { step: 'eftps', label: 'EFTPS: enrolled under your Batch Provider login', hint: 'Signed authorization (e.g. Form 8655) and the IRS confirmation letter' },
-  { step: 'w4', label: "Owner's W-4, pay schedule and wage % set", hint: 'Signed W-4; then fill in Settings' },
-  { step: 'fl_new_hire', label: 'Florida new hire report filed', hint: 'Confirmation from the Florida New Hire Reporting Center (within 20 days of the first paycheck)' },
-  { step: 'ssa_bso', label: 'SSA Business Services Online registered', hint: 'BSO registration or activation code letter' },
-  { step: 'efile_service', label: 'Added as a business in your e-file service (for the 941 and 940)', hint: 'Screenshot of the business in your e-file account' },
-  { step: 'statement_link', label: 'Monthly bank statement link sent', hint: 'Screenshot of the message or the Dropbox file request link' },
+  { step: '2553_signed', label: 'Form 2553 signed', hint: 'Signed Form 2553 and the fax or mail confirmation' },
+  { step: '2553_accepted', label: 'Form 2553 accepted', hint: 'IRS CP 261 acceptance letter (about 60 days; keep it in progress until it arrives)' },
+  { step: 'rt6_number', label: 'Florida RT-6 number', hint: 'Florida DOR registration confirmation or account number letter' },
+  { step: 'eftps', label: 'EFTPS enrolled', hint: 'Signed authorization (e.g. Form 8655) and the IRS confirmation letter' },
+  { step: 'w4', label: 'W-4 and pay schedule set', hint: 'Signed W-4; then fill in Settings' },
+  { step: 'fl_new_hire', label: 'Florida new hire report', hint: 'Confirmation from the Florida New Hire Reporting Center (within 20 days of the first paycheck)' },
+  { step: 'ssa_bso', label: 'SSA Business Services Online', hint: 'BSO registration or activation code letter' },
+  { step: 'efile_service', label: 'Added to e-file service', hint: 'Screenshot of the business in your e-file account' },
+  { step: 'statement_link', label: 'Bank statement link sent', hint: 'Screenshot of the message or the Dropbox file request link' },
 ];
 const TABS = [['setup', 'Checklist'], ['calc', 'Calculator'], ['check', 'Monthly check'], ['payroll', 'Run payroll'], ['deadlines', 'Deadlines & proof'], ['books', 'Books'], ['estimates', 'Estimated tax'], ['forms', 'Forms'], ['settings', 'Settings']];
 const HUES = ['--s1', '--s2', '--s3', '--s4', '--s5', '--s6', '--s7', '--s8'];
@@ -371,29 +371,11 @@ ${[1, 2, 3, 4].map((n) => `<h3 class="small muted" style="margin-top:10px">Quart
 
 function setupTab(c) {
   const sc = onTimeScore(c);
-  const label = { open: 'Open', in_progress: 'In progress', done: 'Done', not_needed: 'Not needed' };
   return `<section class="card"><h2>Setup checklist</h2>
-<p class="muted small">Do these in order. Tap Update on a step to mark it done with proof.</p>
-<ol class="steps">${setupFor(c).map((s, i) => `<li class="step ${h(s.status)}">
-  <div><strong><span class="num">${i + 1}.</span> ${h(s.label)}</strong> ${pill(s.status === 'done' ? 'done' : s.status === 'in_progress' ? 'soon' : s.status === 'not_needed' ? '' : 'overdue', label[s.status] || 'Open')}
-    ${s.status === 'done' ? `<div>${dueTag('', true, s.date)}${s.confirmation ? ` <span class="muted small">· ${h(s.confirmation)}</span>` : ''}</div>` : s.status !== 'not_needed' && s.needBy ? `<div>${dueTag(s.needBy, false).replace('Due', 'Needed by').replace('Overdue · was due', 'Late · was needed by')}</div>` : ''}
-    ${s.ref ? `<div class="muted small">Dropbox: ${h(s.ref)}</div>` : ''}
-    ${s.note ? `<div class="small">${h(s.note)}</div>` : ''}
-    ${proofList(s.proof)}
-  </div>
-  <details><summary>Update</summary>
-    <form data-act="setup" data-step="${h(s.step)}" class="stack">
-      <label>Status <select name="status">${Object.entries(label).map(([v, l]) => `<option value="${v}"${v === s.status ? ' selected' : ''}>${l}</option>`).join('')}</select></label>
-      <label>Date <input type="date" name="date" value="${h(s.date || '')}"></label>
-      <label>Confirmation or account number <input name="confirmation" value="${h(s.confirmation || '')}"></label>
-      <label>Proof file <input type="file" name="proof" accept=".pdf,image/*" multiple></label>
-      <label>Or the Dropbox path of the document <input name="ref" value="${h(s.ref || '')}" placeholder="/Client Name/CP_575.pdf"></label>
-      <label>Note <input name="note" value="${h(s.note || '')}"></label>
-      <p class="muted small">Proof: ${h(s.hint)}</p>
-      <button class="pri">Save</button>
-    </form>
-  </details>
-</li>`).join('')}</ol></section>
+<ol class="steps">${setupFor(c).map((s, i) => { const done = s.status === 'done'; return `<li class="step ${done ? 'done' : 'open'}">
+  <span><span class="num">${i + 1}.</span> ${h(s.label)}</span>
+  <form data-act="toggleStep" data-step="${h(s.step)}"><button class="tog${done ? ' on' : ''}" aria-pressed="${done}">${done ? 'Done' : 'Open'}</button></form>
+</li>`; }).join('')}</ol></section>
 ${filingsChecklist(c)}
 <section class="card"><h2>On-time record</h2>${sc ? `<p class="big">${sc.onTime} of ${sc.total} filings and payments done on or before the due date.</p>` : '<p class="muted">Nothing completed yet.</p>'}</section>`;
 }
@@ -935,6 +917,12 @@ const ACT = {
     if (!o) throw new Error('Deadline not found.');
     const prev = S.data.obligations[o.key] || {};
     await S.db.doc(`obligations/${o.key}`).set({ client: o.clientSlug, type: o.type, period: o.period, dueDate: o.dueDate, title: o.title, amount: o.amount ?? null, proof: prev.proof || [], confirmation: prev.confirmation || null, status: fd.status === 'in_progress' ? 'in_progress' : 'not_started', completedAt: null });
+  },
+  async toggleStep(fd, files, ds) {
+    const c = client(curSlug());
+    const prev = c.setup?.[ds.step] || {};
+    const done = prev.status === 'done';
+    await S.db.doc(`clients/${c.slug}`).update({ setup: { [ds.step]: { ...prev, status: done ? 'open' : 'done', date: done ? null : todayISO() } } });
   },
   async setup(fd, files, ds) {
     const c = client(curSlug());
