@@ -9,7 +9,7 @@ let n = Date.now();
 
 function load() {
   try { data = JSON.parse(localStorage.getItem(KEY) || 'null'); } catch { data = null; }
-  if (!data || typeof data !== 'object') { data = JSON.parse(JSON.stringify(SEED)); save(); }
+  if (!data || typeof data !== 'object' || !Object.keys(data).some((k) => k.startsWith('clients/'))) { data = { ...(data && typeof data === 'object' ? data : {}), ...JSON.parse(JSON.stringify(SEED)) }; save(); }
 }
 function save() {
   try { localStorage.setItem(KEY, JSON.stringify(data)); }
