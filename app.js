@@ -1,0 +1,1133 @@
+// Payroll dashboard for single-member S-corp clients.
+// Data lives in this page's private database (db); proof files in its asset store.
+// All tax math comes from ./engine (same code as the tested server version).
+import * as E from './engine/index.js';
+import * as store from './store.js';
+
+{
+const app = document.getElementById('app');
+const nav = document.getElementById('nav');
+const r2 = E.r2;
+const pad = (n) => String(n).padStart(2, '0');
+const todayISO = () => { const d = new Date(); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
+const h = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const money = (n) => (n === null || n === undefined || n === '' || Number.isNaN(Number(n)) ? '—' : (Number(n) < 0 ? '-' : '') + '$' + Math.abs(Number(n)).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
+const money0 = (n) => (n === null || n === undefined || Number.isNaN(Number(n)) ? '—' : (Number(n) < 0 ? '-$' : '$') + Math.abs(Math.round(Number(n))).toLocaleString('en-US'));
+const fmtDate = (iso) => {
+  if (!iso) return '—';
+  const [y, m, d] = String(iso).slice(0, 10).split('-').map(Number);
+  return new Date(y, m - 1, d).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+};
+const sum = (rows, k) => r2(rows.reduce((s, r) => s + (Number(r[k]) || 0), 0));
+const byDate = (a, b) => String(a.date || '').localeCompare(String(b.date || ''));
+const slugify = (s) => String(s).toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 60);
+
+const FREQ = { weekly: 'Weekly', biweekly: 'Every 2 weeks', semimonthly: 'Twice a month (15th & last day)', monthly: 'Monthly (last day)' };
+const HEALTH = { overdue: 'Overdue', soon: 'Due soon', ok: 'Upcoming', done: 'On time', late: 'Late' };
+const COLOR = { red: 'Needs attention', yellow: 'Coming up', green: 'On track', gray: 'Not active' };
+const STEPS = [
+  { step: 'ein', label: 'EIN obtained', hint: 'IRS CP 575 letter or EIN confirmation page' },
+  { step: '2553_signed', label: 'Form 2553 signed and sent to the IRS', hint: 'Signed Form 2553 and the fax or mail confirmation' },
+  { step: '2553_accepted', label: 'Form 2553 accepted by the IRS', hint: 'IRS CP 261 acceptance letter (about 60 days; keep it in progress until it arrives)' },
+  { step: 'f8821', label: 'Form 8821 on file (see their IRS account)', hint: 'Signed 8821 and the CAF confirmation' },
+  { step: 'rt6_number', label: 'Florida RT-6 account number', hint: 'Florida DOR registration confirmation or account number letter' },
+  { step: 'eftps', label: 'EFTPS: enrolled under your Batch Provider login', hint: 'Signed authorization (e.g. Form 8655) and the IRS confirmation letter' },
+  { step: 'w4', label: "Owner's W-4, pay schedule and wage % set", hint: 'Signed W-4; then fill in Settings' },
+  { step: 'fl_new_hire', label: 'Florida new hire report filed', hint: 'Confirmation from the Florida New Hire Reporting Center (within 20 days of the first paycheck)' },
+  { step: 'ssa_bso', label: 'SSA Business Services Online registered', hint: 'BSO registration or activation code letter' },
+  { step: 'efile_service', label: 'E-file service account set up (941/940)', hint: 'Account confirmation' },
+  { step: 'statement_link', label: 'Monthly bank statement link sent', hint: 'Screenshot of the message or the Dropbox file request link' },
+];
+const TABS = [['setup', 'Checklist'], ['calc', 'Calculator'], ['check', 'Monthly check'], ['payroll', 'Run payroll'], ['deadlines', 'Deadlines & proof'], ['books', 'Books'], ['estimates', 'Estimated tax'], ['forms', 'Forms'], ['settings', 'Settings']];
+const HUES = ['--s1', '--s2', '--s3', '--s4', '--s5', '--s6', '--s7', '--s8'];
+const hueOf = (slug) => `var(${HUES[[...slug].reduce((a, ch) => (a * 31 + ch.charCodeAt(0)) >>> 0, 7) % HUES.length]})`;
+const initials = (name) => name.split(/\s+/).filter(Boolean).map((w) => w[0]).slice(0, 2).join('').toUpperCase();
+const COLLECTIONS = ['clients', 'payruns', 'obligations', 'transactions', 'months', 'estpayments'];
+
+const S = {
+  data: Object.fromEntries(COLLECTIONS.map((c) => [c, {}])),
+  answered: new Set(), db: null, assets: null, state: 'loading', slow: false,
+  tab: 'setup', year: null, preview: null, txMonth: null, show: 'open', filter: { client: '', type: '', status: 'open' },
+  flash: null, pending: false, busy: false, stub: null,
+};
+try { S.tab = localStorage.getItem('payroll.tab2') || 'setup'; } catch { /* storage may be blocked */ }
+
+// ---------------- derived data (memoized per render) ----------------
+let M = new Map();
+const memo = (k, f) => { if (!M.has(k)) M.set(k, f()); return M.get(k); };
+
+function client(slug) {
+  const d = S.data.clients[slug];
+  if (!d) return null;
+  return {
+    status: 'active', payDateRule: 'prev', wagePct: 0.4, rt6Rate: 0.027, healthInsuranceAnnual: 0, lookbackTotal: 0,
+    manualProfit: null, priorQuarterLiability: null, est: {}, setup: {}, notes: '', ...d,
+    slug, w4: { ...E.DEFAULT_W4, ...(d.w4 || {}) },
+  };
+}
+function clients() {
+  const order = { active: 0, prospect: 1, inactive: 2 };
+  return Object.keys(S.data.clients).map(client).sort((a, b) => (order[a.status] ?? 3) - (order[b.status] ?? 3) || a.name.localeCompare(b.name));
+}
+function yearsFor(c) {
+  if (c.status !== 'active' || !c.startDate) return [];
+  const t = todayISO();
+  const last = Number(t.slice(0, 4)) + (Number(t.slice(5, 7)) >= 11 ? 1 : 0);
+  const out = [];
+  for (let y = Number(c.startDate.slice(0, 4)); y <= last; y++) if (E.TAX_TABLES[y]) out.push(y);
+  return out;
+}
+const payrunsFor = (slug, year) => Object.values(S.data.payruns).filter((p) => p.client === slug && (year == null || p.year === year)).sort((a, b) => a.payDate.localeCompare(b.payDate));
+const txFor = (slug, year) => Object.values(S.data.transactions).filter((t) => t.client === slug && String(t.month).startsWith(String(year))).sort(byDate);
+const monthsFor = (slug, year) => Object.fromEntries(Object.values(S.data.months).filter((m) => m.client === slug && String(m.month).startsWith(String(year))).map((m) => [m.month, m]));
+const estPaymentsFor = (slug, year) => Object.values(S.data.estpayments).filter((p) => p.client === slug && p.taxYear === year).sort(byDate);
+
+function booksSummary(c, year) {
+  return memo(`books:${c.slug}:${year}`, () => {
+    const months = monthsFor(c.slug, year);
+    const closed = Object.values(months).filter((m) => m.closed).map((m) => m.month);
+    const all = txFor(c.slug, year);
+    const projection = E.projectProfit({ transactions: all.filter((t) => closed.includes(t.month)), monthsClosed: closed.length, manualEstimate: c.manualProfit });
+    const pl = E.profitAndLoss(all);
+    const openQuestions = Object.values(S.data.transactions).filter((t) => t.client === c.slug && t.question && !t.answer).sort(byDate);
+    return { months, monthsClosed: closed.length, projection, pl, openQuestions };
+  });
+}
+function planFor(c, year) {
+  return memo(`plan:${c.slug}:${year}`, () => {
+    const saved = payrunsFor(c.slug, year);
+    const books = booksSummary(c, year);
+    const dates = E.clientPayDates(c, year);
+    const last = saved.length ? saved[saved.length - 1].payDate : '';
+    const savedSet = new Set(saved.map((s) => s.payDate));
+    const left = dates.filter((d) => d.payDate > last && !savedSet.has(d.payDate));
+    const ytdWages = sum(saved, 'gross');
+    const plan = E.planWages({ year, projectedProfit: books.projection.projected, wagePct: c.wagePct, ytdWages, paychecksLeft: left.length, rt6Rate: c.rt6Rate });
+    const yearRuns = E.simulateYear({ client: c, year, savedPayruns: saved, annualTarget: Math.max(plan.annualTarget, ytdWages) });
+    return { plan, books, saved, yearRuns, dates, nextDate: left[0] || null };
+  });
+}
+function previewPaycheck(c, payDate, grossOverride) {
+  const year = Number(payDate.slice(0, 4));
+  if (!E.TAX_TABLES[year]) throw new Error(`No tax tables loaded for ${year}.`);
+  const { plan, saved, dates } = planFor(c, year);
+  const periods = E.PERIODS_PER_YEAR[c.payFrequency];
+  if (!periods) throw new Error('Choose a pay schedule on the Settings tab first.');
+  const date = dates.find((d) => d.payDate === payDate) || { payDate, periodStart: null, periodEnd: null };
+  const gross = grossOverride !== undefined && grossOverride !== '' && grossOverride !== null ? Number(grossOverride) : plan.perPaycheck;
+  const ytd = E.ytdFrom(saved, year, payDate);
+  const hi = r2((c.healthInsuranceAnnual || 0) / (dates.length || periods));
+  const pc = E.computePaycheck({ year, gross, periodsPerYear: periods, w4: c.w4, ytd, rt6Rate: c.rt6Rate, healthInsurance: hi });
+  return { ...pc, payDate, periodStart: date.periodStart, periodEnd: date.periodEnd };
+}
+function estimatedTax(c, year) {
+  if (!E.TAX_TABLES[year]) return null;
+  return memo(`est:${c.slug}:${year}`, () => {
+    const { plan, yearRuns } = planFor(c, year);
+    const est = c.est || {};
+    const wages = sum(yearRuns, 'gross');
+    // 2% shareholder health insurance is in W-2 box 1, then deducted on the 1040, so it nets out.
+    const k1 = r2(plan.projectedProfit - wages - E.employerTaxOnAnnualWages(wages, { year, rt6Rate: c.rt6Rate }));
+    const fs = est.filingStatus || (c.w4.filingStatus === 'mfj' ? 'mfj' : c.w4.filingStatus === 'hoh' ? 'hoh' : 'single');
+    const projection = E.projectOwnerTax({ year, filingStatus: fs, wages, k1Income: k1, otherIncome: Number(est.otherIncome) || 0, credits: Number(est.credits) || 0 });
+    const withholdingAnnual = sum(yearRuns, 'fit');
+    const payments = estPaymentsFor(c.slug, year).map((p) => ({ date: p.date, amount: p.amount }));
+    const pyt = est.priorYearTax === undefined || est.priorYearTax === '' || est.priorYearTax === null ? null : Number(est.priorYearTax);
+    const st = E.estimatedTaxStatus({ year, asOf: todayISO(), projection, priorYearTax: pyt, priorYearAgi: Number(est.priorYearAgi) || 0, filingStatus: fs, withholdingAnnual, otherWithholding: Number(est.otherWithholding) || 0, payments, paychecksLeft: yearRuns.filter((p) => p.planned).length });
+    return { ...st, projection, wages, k1, withholdingAnnual };
+  });
+}
+function obHealth(o, t = todayISO()) {
+  if (o.status === 'done') return o.completedAt && o.completedAt > o.dueDate ? 'late' : 'done';
+  if (o.dueDate < t) return 'overdue';
+  if (E.addDays(t, 7) >= o.dueDate || o.status === 'in_progress') return 'soon';
+  return 'ok';
+}
+function obligationsFor(c) {
+  return memo(`obs:${c.slug}`, () => {
+    const gen = [];
+    if (c.adp2026 && c.status === 'active') gen.push(...E.adpHandoffObligations(c));
+    for (const y of yearsFor(c)) {
+      const { yearRuns } = planFor(c, y);
+      const obs = E.generateObligations(c, y, yearRuns);
+      const est = estimatedTax(c, y);
+      if (est) for (const o of obs) if (o.type === 'EST_TAX') o.amount = r2(Math.max(0, (est.requiredAnnual - est.withholding) / 4));
+      gen.push(...obs);
+    }
+    const keys = new Set(gen.map((o) => o.key));
+    const out = gen.map((o) => {
+      const st = S.data.obligations[o.key];
+      if (!st) return { ...o, status: 'not_started', proof: [] };
+      const frozen = st.status === 'done' ? { dueDate: st.dueDate || o.dueDate, amount: st.amount ?? o.amount } : {};
+      return { ...o, ...frozen, status: st.status || 'not_started', completedAt: st.completedAt, confirmation: st.confirmation, paidAmount: st.paidAmount, proof: st.proof || [] };
+    });
+    // keep history for items that no longer generate (e.g. a deposit schedule changed) but were worked on
+    for (const [k, st] of Object.entries(S.data.obligations)) {
+      if (st.client === c.slug && !keys.has(k) && st.status && st.status !== 'not_started') {
+        out.push({ key: k, clientSlug: c.slug, type: st.type, period: st.period, dueDate: st.dueDate, title: st.title, amount: st.amount, note: '', status: st.status, completedAt: st.completedAt, confirmation: st.confirmation, proof: st.proof || [] });
+      }
+    }
+    return out.map((o) => ({ ...o, clientName: c.name, health: obHealth(o) })).sort((a, b) => a.dueDate.localeCompare(b.dueDate) || a.type.localeCompare(b.type));
+  });
+}
+const allObligations = () => clients().flatMap((c) => obligationsFor(c)).sort((a, b) => a.dueDate.localeCompare(b.dueDate) || a.clientName.localeCompare(b.clientName));
+function onTimeScore(c) {
+  const done = obligationsFor(c).filter((o) => o.status === 'done');
+  return done.length ? { onTime: done.filter((o) => o.completedAt && o.completedAt <= o.dueDate).length, total: done.length } : null;
+}
+function needBy(c, step) {
+  if (!c.startDate) return null;
+  if (step === 'fl_new_hire') { const first = E.clientPayDates(c, Number(c.startDate.slice(0, 4)))[0]?.payDate || c.startDate; return E.addDays(first, 20); }
+  if (step === '2553_accepted') return null;
+  if (step === 'ssa_bso') return `${Number(c.startDate.slice(0, 4)) + 1}-01-15`;
+  if (step === 'efile_service') { const y = Number(c.startDate.slice(0, 4)), q = Math.ceil(Number(c.startDate.slice(5, 7)) / 3); return E.form941DueDate ? E.addDays(E.form941DueDate(y, q), -10) : null; }
+  return c.startDate;
+}
+function setupFor(c) {
+  return STEPS.map((s) => ({ ...s, status: 'open', proof: [], needBy: needBy(c, s.step), ...(c.setup?.[s.step] || {}) }));
+}
+function clientHealth(c) {
+  return memo(`health:${c.slug}`, () => {
+    const t = todayISO();
+    const open = obligationsFor(c).filter((o) => o.status !== 'done');
+    const overdue = open.filter((o) => o.dueDate < t);
+    const soon = open.filter((o) => o.dueDate >= t && o.dueDate <= E.addDays(t, 7));
+    const setupLeft = setupFor(c).filter((s) => s.status !== 'done' && s.status !== 'not_needed').length;
+    const startsSoon = c.startDate && c.startDate <= E.addDays(t, 45);
+    let color = 'green';
+    if (soon.length || open.some((o) => o.status === 'in_progress') || setupLeft) color = 'yellow';
+    if (overdue.length || (setupLeft && startsSoon)) color = 'red';
+    if (c.status !== 'active') color = 'gray';
+    const y = Number(t.slice(0, 4));
+    const years = yearsFor(c);
+    let est = null;
+    if (c.status === 'active' && years.length) { try { est = estimatedTax(c, years.includes(y) ? y : years[0]); } catch { est = null; } }
+    const m = Number(t.slice(5, 7));
+    const lastMonth = m === 1 ? `${y - 1}-12` : `${y}-${pad(m - 1)}`;
+    const lm = S.data.months[`${c.slug}:${lastMonth}`];
+    return { color, overdue: overdue.length, soon: soon.length, next: open.find((o) => o.dueDate >= t) || null, setupLeft, est, lastMonth, lastMonthClosed: !!lm?.closed };
+  });
+}
+
+// ---------------- rendering ----------------
+const dueTag = (date, done, doneDate) => {
+  if (done) return `<span class="due done">Filed ${h(fmtDate(doneDate))}</span>`;
+  const t = todayISO();
+  const cls = date < t ? 'late' : date <= E.addDays(t, 14) ? 'soon' : '';
+  return `<span class="due ${cls}">${date < t ? 'Overdue · was due' : 'Due'} ${h(fmtDate(date))}</span>`;
+};
+const pill = (cls, text) => `<span class="pill ${cls}">${h(text)}</span>`;
+const proofList = (proof) => (proof?.length ? `<ul class="proof">${proof.map((p) => `<li><a href="#" data-file="${h(p.id)}">${h(p.name)}</a> <span class="muted">${h(fmtDate(String(p.at || '').slice(0, 10)))}</span></li>`).join('')}</ul>` : '');
+const flashHtml = () => (S.flash ? `<div class="flash ${S.flash.kind}" role="${S.flash.kind === 'err' ? 'alert' : 'status'}">${h(S.flash.text)}</div>` : '');
+
+function obRow(o, showClient) {
+  const amount = o.amount !== null && o.amount !== undefined ? ` · ${money(o.amount)}` : '';
+  const k = h(o.key);
+  const label = o.status === 'done' ? HEALTH[o.health] : o.status === 'in_progress' ? 'In progress' : HEALTH[o.health];
+  return `<li class="ob ${o.health}">
+  <div>
+    <div class="ob-t">${showClient ? `<a href="#c-${h(o.clientSlug)}">${h(o.clientName)}</a> · ` : ''}${h(o.title)}</div>
+    <div>${dueTag(o.dueDate, o.status === 'done', o.completedAt)}</div>
+    <div class="muted small">${h(E.OBLIGATION_TYPES[o.type] || o.type)}${amount}${o.note ? ` · ${h(o.note)}` : ''}</div>
+    ${o.status === 'done' ? `<div class="muted small">Filed or paid ${h(fmtDate(o.completedAt))}${o.paidAmount != null && o.amount != null && Math.abs(o.paidAmount - o.amount) > 0.009 ? ` · <b>paid ${money(o.paidAmount)}</b>` : ''}${o.confirmation ? ` · Confirmation ${h(o.confirmation)}` : ''}</div>` : ''}
+    ${proofList(o.proof)}
+  </div>
+  <div>${pill(o.health, label)}</div>
+  ${o.status === 'done'
+    ? `<form data-act="obstatus" data-k="${k}"><input type="hidden" name="status" value="not_started"><button class="link small">Reopen</button></form>`
+    : `<details><summary>Mark done</summary>
+    <form data-act="done" data-k="${k}" class="stack">
+      <label>Date filed or paid <input type="date" name="completedAt" value="${h(todayISO())}" required></label>
+      <label>Proof (PDF or screenshot) <input type="file" name="proof" accept=".pdf,image/*,.txt,.csv" multiple></label>
+      ${['FED_DEPOSIT', 'FUTA_DEPOSIT', 'EST_TAX', 'F941'].includes(o.type) && o.amount ? `<label>Amount actually paid <input type="number" step="0.01" name="paidAmount" value="${h(o.amount)}" inputmode="decimal"></label>` : ''}
+      <label>Confirmation number <input name="confirmation" placeholder="EFT acknowledgment or submission ID"></label>
+      <p class="muted small">A file or a confirmation number is required.</p>
+      <div class="row"><button class="pri">Save as done</button></div>
+    </form>
+    <form data-act="obstatus" data-k="${k}"><input type="hidden" name="status" value="${o.status === 'in_progress' ? 'not_started' : 'in_progress'}"><button class="link small">${o.status === 'in_progress' ? 'Clear in progress' : 'Mark in progress'}</button></form>
+  </details>`}
+</li>`;
+}
+
+function tileStat(c) {
+  const hl = clientHealth(c);
+  if (c.status === 'prospect') return ['gray', 'Prospect'];
+  if (c.status !== 'active') return ['gray', 'Not active'];
+  if (hl.overdue) return ['red', `${hl.overdue} overdue`];
+  if (hl.setupLeft) return [hl.color === 'red' ? 'red' : 'yellow', `${hl.setupLeft} checklist item${hl.setupLeft === 1 ? '' : 's'} left`];
+  if (hl.soon) return ['yellow', `${hl.soon} due this week`];
+  return ['green', 'On track'];
+}
+function tile(c) {
+  const [cls, stat] = tileStat(c);
+  return `<a class="tile${c.status === 'active' ? '' : ' dim'}" style="--mod:${hueOf(c.slug)}" href="#c-${h(c.slug)}">
+  <span class="mark" aria-hidden="true">${h(initials(c.name))}</span>
+  <span class="name">${h(c.name)}</span>
+  <span class="sub2">${h(c.entity || '')}</span>
+  <span class="stat ${cls}">${h(stat)}</span>
+</a>`;
+}
+
+function firmCard() {
+  const f = S.data.clients.__firm ? null : (S.firm || null);
+  const done = !!S.data.months['__firm:eftps_batch']?.closed;
+  return `<details class="card"${done ? '' : ' open'}><summary>Your firm: one-time setup ${done ? '✓' : ''}</summary>
+<p class="small">Register as an <b>EFTPS Batch Provider</b> so you can make every client's deposits from one login. Each client still gets enrolled under their own EIN (usually with a signed authorization such as Form 8655), and the IRS mails each business a confirmation.</p>
+<form data-act="firm" class="row"><button name="a" value="${done ? 'undo' : 'done'}">${done ? 'Mark not done' : 'Mark Batch Provider signup done'}</button></form>
+</details>`;
+}
+
+function homeView() {
+  const cs = clients().sort((a, b) => a.name.localeCompare(b.name));
+  const active = cs.filter((c) => c.status === 'active');
+  const t = todayISO();
+  const obs = allObligations().filter((o) => o.status !== 'done');
+  const overdue = obs.filter((o) => o.dueDate < t).length;
+  const week = obs.filter((o) => o.dueDate >= t && o.dueDate <= E.addDays(t, 7)).length;
+  const upcoming = obs.filter((o) => o.dueDate <= E.addDays(t, 30) && (o.type !== 'MONTH_CLOSE' || o.dueDate <= E.addDays(t, 10)));
+  return `${flashHtml()}
+<div class="figs">
+  <div class="fig ${overdue ? 'hot' : ''}"><span class="muted small">Overdue</span><b>${overdue}</b></div>
+  <div class="fig"><span class="muted small">Due in 7 days</span><b>${week}</b></div>
+</div>
+${cs.length ? `<div class="grid">${cs.map(tile).join('')}</div>` : '<p class="empty">No clients on this phone yet. Open “Backup and restore” below and load your client list file, or add a client.</p>'}
+<h2>Next 30 days</h2>
+${upcoming.length ? `<ul class="obs">${upcoming.map((o) => obRow(o, true)).join('')}</ul>` : '<p class="muted">Nothing due in the next 30 days.</p>'}
+<p><a href="#deadlines">All deadlines</a> · ${active.length} active clients</p>
+${firmCard()}
+<details class="card"><summary>Backup and restore</summary>
+<p class="small">Everything saves on this phone. Always open the page from the home-screen icon, and download a backup now and then (save it to Dropbox).</p>
+<div class="row"><button data-backup="1">Download backup</button></div>
+<form data-act="restore" class="row"><label>Restore a backup or load the client list <input type="file" name="file" accept=".json,application/json" required></label><button>Restore</button></form>
+<p class="muted small">Restoring replaces what's on this phone with the file's contents.</p>
+</details>
+<details class="card"><summary>Add a client</summary>
+<form data-act="addclient" class="gform">
+  <label>Owner's name <input name="name" required></label>
+  <label>Business name <input name="entity"></label>
+  <label>Status <select name="status"><option value="active">Active</option><option value="prospect">Prospect</option></select></label>
+  <label>First payroll in this system <input type="date" name="startDate"></label>
+  <label>Pay schedule <select name="payFrequency"><option value="">Choose later</option>${Object.entries(FREQ).map(([k, v]) => `<option value="${k}">${h(v)}</option>`).join('')}</select></label>
+  <label>Dropbox folder <input name="dropboxPath" placeholder="/Client Name"></label>
+  <button class="pri">Add client</button>
+</form></details>`;
+}
+
+function deadlinesView() {
+  const f = S.filter;
+  const opt = (v, l, cur) => `<option value="${h(v)}"${v === cur ? ' selected' : ''}>${h(l)}</option>`;
+  const rows = allObligations().filter((o) => (!f.client || o.clientSlug === f.client) && (!f.type || o.type === f.type)
+    && (f.status === 'open' ? o.status !== 'done' : f.status === 'done' ? o.status === 'done' : true));
+  return `${flashHtml()}<h1>All deadlines</h1>
+<div class="filters">
+  <select data-filter="client" aria-label="Client">${opt('', 'All clients', f.client)}${clients().map((c) => opt(c.slug, c.name, f.client)).join('')}</select>
+  <select data-filter="type" aria-label="Type">${opt('', 'All types', f.type)}${Object.entries(E.OBLIGATION_TYPES).map(([k, v]) => opt(k, v, f.type)).join('')}</select>
+  <select data-filter="status" aria-label="Status">${opt('open', 'Not done', f.status)}${opt('done', 'Done', f.status)}${opt('', 'Any status', f.status)}</select>
+</div>
+<ul class="obs">${rows.slice(0, 300).map((o) => obRow(o, true)).join('') || '<li class="muted">No deadlines match.</li>'}</ul>
+${rows.length > 300 ? `<p class="muted">Showing the first 300 of ${rows.length}. Filter by client to see the rest.</p>` : ''}`;
+}
+
+function clientView(slug) {
+  const c = client(slug);
+  if (!c) return `<p class="empty">Client not found. <a href="#">Back to clients</a></p>`;
+  const hl = clientHealth(c);
+  const years = yearsFor(c);
+  const ty = Number(todayISO().slice(0, 4));
+  const year = S.year && (years.includes(S.year) || S.tab === 'books') ? S.year : (years.includes(ty) ? ty : years[0] || ty);
+  let body = '';
+  if (S.tab === 'setup') body = setupTab(c);
+  else if (S.tab === 'calc') body = calcTab(c, year, years);
+  else if (S.tab === 'check') body = checkTab(c);
+  else if (S.tab === 'payroll') body = payrollTab(c, year, years);
+  else if (S.tab === 'deadlines') body = deadlinesTab(c);
+  else if (S.tab === 'books') body = booksTab(c, year, years.length ? years : [ty]);
+  else if (S.tab === 'estimates') body = estimatesTab(c, year, years);
+  else if (S.tab === 'forms') body = formsTab(c, year, years.length ? years : [ty]);
+  else body = settingsTab(c);
+  return `${flashHtml()}
+<a class="back" href="#">‹ All clients</a>
+<div class="hero" style="--mod:${hueOf(c.slug)}"><div class="chead"><div><h1>${h(c.name)}</h1><div class="muted">${h(c.entity || '')}${c.einLast4 ? ` · EIN ending ${h(c.einLast4)}` : ''}</div></div>${pill(hl.color, c.status === 'prospect' ? 'Prospect' : COLOR[hl.color])}</div></div>
+<nav class="tabs" style="--mod:${hueOf(c.slug)}" aria-label="Client sections">${TABS.map(([k, v]) => `<button data-tab="${k}"${k === S.tab ? ' aria-current="page"' : ''}>${v}</button>`).join('')}</nav>
+${body}`;
+}
+const yearBar = (years, year) => (years.length > 1 ? `<div class="years">${years.map((y) => `<button data-year="${y}"${y === year ? ' aria-current="page"' : ''}>${y}</button>`).join('')}</div>` : '');
+
+function filingsChecklist(c) {
+  const years = yearsFor(c);
+  if (!years.length) return '';
+  const ty = Number(todayISO().slice(0, 4));
+  const y = years.includes(ty + (Number(todayISO().slice(5, 7)) >= 12 ? 1 : 0)) ? ty + (Number(todayISO().slice(5, 7)) >= 12 ? 1 : 0) : years[years.length - 1];
+  const obs = obligationsFor(c).filter((o) => o.period && String(o.period).startsWith(String(y)) && ['F941', 'RT6', 'F940', 'W2W3', 'FUTA_DEPOSIT'].includes(o.type) || (o.type === 'F940' || o.type === 'W2W3') && o.period === String(y));
+  const q = (n) => obs.filter((o) => o.period === `${y}-Q${n}` && (o.type === 'F941' || o.type === 'RT6'));
+  const annual = obs.filter((o) => o.type === 'F940' || o.type === 'W2W3' || o.type === 'FUTA_DEPOSIT');
+  const row = (o) => `<li class="chk ${o.status === 'done' ? 'ok' : o.health === 'overdue' ? 'bad' : 'na'}"><span class="dot" aria-hidden="true"></span><span>${h(E.OBLIGATION_TYPES[o.type])}${o.type === 'F941' || o.type === 'RT6' ? '' : ` ${h(o.period)}`}</span><span class="v">${dueTag(o.dueDate, o.status === 'done', o.completedAt)}</span>${o.note ? `<span class="why">${h(o.note)}</span>` : ''}</li>`;
+  return `<section class="card"><h2>${y} filings</h2>
+${[1, 2, 3, 4].map((n) => `<h3 class="small muted" style="margin-top:10px">Quarter ${n}</h3><ul class="plain">${q(n).map(row).join('')}</ul>`).join('')}
+<h3 class="small muted" style="margin-top:10px">Year end</h3><ul class="plain">${annual.map(row).join('')}</ul>
+<p class="muted small">Mark each one done with proof on Deadlines &amp; proof. Numbers for each form are on the Forms tab.</p>
+</section>`;
+}
+
+function setupTab(c) {
+  const sc = onTimeScore(c);
+  const label = { open: 'Open', in_progress: 'In progress', done: 'Done', not_needed: 'Not needed' };
+  return `<section class="card"><h2>Setup checklist</h2>
+<p class="muted small">A step needs proof to be marked done: an uploaded file, a confirmation number, or the Dropbox path of the document.</p>
+<ul class="steps">${setupFor(c).map((s) => `<li class="step ${h(s.status)}">
+  <div><strong>${h(s.label)}</strong> ${pill(s.status === 'done' ? 'done' : s.status === 'in_progress' ? 'soon' : s.status === 'not_needed' ? '' : 'overdue', label[s.status] || 'Open')}
+    ${s.status === 'done' ? `<div>${dueTag('', true, s.date)}${s.confirmation ? ` <span class="muted small">· ${h(s.confirmation)}</span>` : ''}</div>` : s.status !== 'not_needed' && s.needBy ? `<div>${dueTag(s.needBy, false).replace('Due', 'Needed by').replace('Overdue · was due', 'Late · was needed by')}</div>` : ''}
+    ${s.ref ? `<div class="muted small">Dropbox: ${h(s.ref)}</div>` : ''}
+    ${s.note ? `<div class="small">${h(s.note)}</div>` : ''}
+    ${proofList(s.proof)}
+  </div>
+  <details><summary>Update</summary>
+    <form data-act="setup" data-step="${h(s.step)}" class="stack">
+      <label>Status <select name="status">${Object.entries(label).map(([v, l]) => `<option value="${v}"${v === s.status ? ' selected' : ''}>${l}</option>`).join('')}</select></label>
+      <label>Date <input type="date" name="date" value="${h(s.date || '')}"></label>
+      <label>Confirmation or account number <input name="confirmation" value="${h(s.confirmation || '')}"></label>
+      <label>Proof file <input type="file" name="proof" accept=".pdf,image/*" multiple></label>
+      <label>Or the Dropbox path of the document <input name="ref" value="${h(s.ref || '')}" placeholder="/Client Name/CP_575.pdf"></label>
+      <label>Note <input name="note" value="${h(s.note || '')}"></label>
+      <p class="muted small">Proof: ${h(s.hint)}</p>
+      <button class="pri">Save</button>
+    </form>
+  </details>
+</li>`).join('')}</ul></section>
+${filingsChecklist(c)}
+<section class="card"><h2>On-time record</h2>${sc ? `<p class="big">${sc.onTime} of ${sc.total} filings and payments done on or before the due date.</p>` : '<p class="muted">Nothing completed yet.</p>'}</section>`;
+}
+
+function paycheckTable(p, c, withSave) {
+  return `<div class="preview">
+<h3>Paycheck ${h(fmtDate(p.payDate))}${p.periodStart ? ` <span class="muted small">(pay period ${h(fmtDate(p.periodStart))} to ${h(fmtDate(p.periodEnd))})</span>` : ''}</h3>
+${p.provisionalTables ? '<p class="flash warn small">Uses the provisional 2027 withholding tables.</p>' : ''}
+<div class="grid2">
+<table class="kv"><tbody>
+<tr><th>Gross wages</th><td>${money(p.gross)}</td></tr>
+<tr><th>Federal income tax</th><td>−${money(p.fit)}</td></tr>
+<tr><th>Social Security (6.2%)</th><td>−${money(p.ssEe)}</td></tr>
+<tr><th>Medicare (1.45%)</th><td>−${money(p.medEe)}</td></tr>
+${p.addlMed ? `<tr><th>Additional Medicare (0.9%)</th><td>−${money(p.addlMed)}</td></tr>` : ''}
+<tr class="total"><th>Net pay</th><td>${money(p.net)}</td></tr>
+${p.healthInsurance ? `<tr><th>Health insurance (W-2 box 1 only)</th><td>${money(p.healthInsurance)}</td></tr>` : ''}
+</tbody></table>
+<table class="kv"><tbody>
+<tr><th>Employer Social Security</th><td>${money(p.ssEr)}</td></tr>
+<tr><th>Employer Medicare</th><td>${money(p.medEr)}</td></tr>
+<tr><th>FUTA (0.6%)</th><td>${money(p.futa)}</td></tr>
+<tr><th>Florida RT-6 (${h((p.rt6Rate * 100).toFixed(2))}%)</th><td>${money(p.rt6)}</td></tr>
+<tr class="total"><th>Total cost to company</th><td>${money(p.totalCost)}</td></tr>
+<tr><th>Federal deposit liability (941)</th><td>${money(p.liability941)}</td></tr>
+</tbody></table></div>
+${withSave ? `<form data-act="savepay" data-pd="${h(p.payDate)}" data-g="${h(p.gross)}" class="row"><button class="pri">Save paycheck</button><span class="muted small">Saving updates deposits and deadlines.</span></form>` : ''}
+</div>`;
+}
+
+function payrollTab(c, year, years) {
+  if (!c.payFrequency) return `<section class="card"><h2>Payroll</h2><p>Choose a pay schedule on the Settings tab first.</p><button data-tab="settings">Open settings</button></section>`;
+  if (!years.length) return `<section class="card"><h2>Payroll</h2><p class="muted">Set the client to active with a first payroll date on the Settings tab.</p></section>`;
+  const { plan, saved, nextDate, books } = planFor(c, year);
+  const t = E.TAX_TABLES[year];
+  let preview = '';
+  if (S.preview && S.preview.slug === c.slug) {
+    try { preview = paycheckTable(previewPaycheck(c, S.preview.payDate, S.preview.gross), c, true); } catch (e) { preview = `<p class="flash err">${h(e.message)}</p>`; }
+  }
+  const pct = Math.round(plan.wagePct * 100);
+  return `${!t.withholdingOfficial ? `<div class="flash warn">${year} withholding tables are provisional. They're built from the ${year} brackets the way the IRS builds them; swap in the official ${year} Pub 15-T when it comes out.</div>` : ''}
+${yearBar(years, year)}
+<section class="card"><h2>Wage plan ${year}</h2>
+<div class="grid2">
+  <div><div class="muted small">Projected profit (${h(books.projection.basis)})</div><div class="big">${money0(plan.projectedProfit)}</div></div>
+  <div><div class="muted small">Wages ${pct}% / distributions ${100 - pct}%</div><div class="big">${money0(plan.annualTarget)} / ${money0(plan.distributions)}</div></div>
+  <div><div class="muted small">Paid so far</div><div class="big">${money0(plan.ytdWages)}</div></div>
+  <div><div class="muted small">Each paycheck (${plan.paychecksLeft} left)</div><div class="big">${money(plan.perPaycheck)}</div></div>
+</div>
+${plan.warnings.map((w) => `<p class="flash warn">${h(w)}</p>`).join('')}
+<form data-act="wage" class="row">
+  <label>Wage % of profit <input type="number" name="wagePct" min="0" max="100" step="1" value="${pct}" class="short"></label>
+  <label>Profit estimate for the year <input type="number" name="manualProfit" step="100" value="${h(c.manualProfit ?? '')}" placeholder="From the books" class="short"></label>
+  <button>Update plan</button>
+</form>
+<p class="muted small">Employer taxes on the planned wages: ${money(plan.employerTaxes)}. ${h(FREQ[c.payFrequency])}.</p>
+</section>
+<section class="card"><h2>Run payroll</h2>
+${nextDate ? `<form data-act="preview" class="row">
+  <label>Pay date <input type="date" name="payDate" value="${h(S.preview?.slug === c.slug ? S.preview.payDate : nextDate.payDate)}" required></label>
+  <label>Gross pay <input type="number" step="0.01" name="gross" value="${h(S.preview?.slug === c.slug ? S.preview.gross : plan.perPaycheck)}" class="short"></label>
+  <button class="pri">Preview</button>
+</form>` : '<p class="muted">Every paycheck for this year is saved.</p>'}
+${preview}
+</section>
+<section class="card"><h2>Paychecks ${year}</h2>
+${saved.length ? `<div class="scroll"><table class="stacked"><thead><tr><th>Pay date</th><th>Gross</th><th>Federal tax</th><th>Social Security</th><th>Medicare</th><th>Net</th><th>941 liability</th><th></th></tr></thead><tbody>
+${saved.map((p) => `<tr><td data-l="Pay date">${h(fmtDate(p.payDate))}</td><td data-l="Gross">${money(p.gross)}</td><td data-l="Federal tax">${money(p.fit)}</td><td data-l="Social Security">${money(p.ssEe)}</td><td data-l="Medicare">${money(r2(p.medEe + p.addlMed))}</td><td data-l="Net"><strong>${money(p.net)}</strong></td><td data-l="941 liability">${money(p.liability941)}</td><td><button class="link small" data-stub="${h(p.payDate)}">Pay stub</button> <button class="link small" data-delpay="${h(p.payDate)}">Delete</button></td></tr>`).join('')}
+</tbody></table></div>` : '<p class="muted">No paychecks saved yet.</p>'}
+${S.stub && S.stub.slug === c.slug ? stubView(c, S.stub.payDate) : ''}
+</section>`;
+}
+
+function stubView(c, payDate) {
+  const year = Number(payDate.slice(0, 4));
+  const runs = payrunsFor(c.slug, year).filter((p) => p.payDate <= payDate);
+  const p = runs.find((x) => x.payDate === payDate);
+  if (!p) return '';
+  const ytd = { gross: sum(runs, 'gross'), fit: sum(runs, 'fit'), ss: sum(runs, 'ssEe'), med: r2(sum(runs, 'medEe') + sum(runs, 'addlMed')), net: sum(runs, 'net') };
+  return `<div class="stub" id="stub"><h3>${h(c.entity || c.name)}</h3>
+<p class="small">Employee: <strong>${h(c.name)}</strong> · Pay date ${h(fmtDate(p.payDate))}${p.periodStart ? ` · Period ${h(fmtDate(p.periodStart))} to ${h(fmtDate(p.periodEnd))}` : ''}</p>
+<table class="kv"><thead><tr><th></th><th>This check</th><th>Year to date</th></tr></thead><tbody>
+<tr><th>Gross wages</th><td>${money(p.gross)}</td><td>${money(ytd.gross)}</td></tr>
+<tr><th>Federal income tax</th><td>${money(p.fit)}</td><td>${money(ytd.fit)}</td></tr>
+<tr><th>Social Security</th><td>${money(p.ssEe)}</td><td>${money(ytd.ss)}</td></tr>
+<tr><th>Medicare</th><td>${money(r2(p.medEe + p.addlMed))}</td><td>${money(ytd.med)}</td></tr>
+<tr class="total"><th>Net pay</th><td>${money(p.net)}</td><td>${money(ytd.net)}</td></tr>
+</tbody></table>
+<p class="muted small">Take a screenshot to send this stub to the client.</p>
+<button class="link" data-stub="">Close</button></div>`;
+}
+
+function deadlinesTab(c) {
+  const rows = obligationsFor(c).filter((o) => (S.show === 'open' ? o.status !== 'done' : S.show === 'done' ? o.status === 'done' : true));
+  const b = (k, l) => `<button data-show="${k}"${S.show === k ? ' aria-current="page"' : ''}>${l}</button>`;
+  return `<nav class="sub">${b('open', 'Open')}${b('done', 'Done')}${b('all', 'All')}</nav>
+<ul class="obs">${rows.map((o) => obRow(o, false)).join('') || '<li class="muted">Nothing here.</li>'}</ul>`;
+}
+
+function booksTab(c, year, years) {
+  const books = booksSummary(c, year);
+  const tx = txFor(c.slug, year);
+  const months = Array.from({ length: 12 }, (_, i) => `${year}-${pad(i + 1)}`);
+  const catOpts = (cur) => E.CATEGORIES.map((k) => `<option value="${k.code}"${k.code === cur ? ' selected' : ''}>${h(k.name)}</option>`).join('');
+  const shown = S.txMonth && S.txMonth.startsWith(String(year)) ? tx.filter((t) => t.month === S.txMonth) : tx;
+  const first = h(c.name.split(' ')[0]);
+  const qText = books.openQuestions.length ? `Hi ${c.name.split(' ')[0]}, a few quick questions about recent transactions:\n${books.openQuestions.map((q) => `- ${q.date} ${q.description} (${money(q.amount)}): ${q.question}`).join('\n')}` : '';
+  return `${yearBar(years, year)}
+<section class="card"><h2>Months</h2>
+<div class="months">${months.map((m) => {
+    const r = books.months[m] || {};
+    return `<div class="mon ${r.closed ? 'closed' : r.statementReceived ? 'received' : ''}">
+  <button class="link" data-month="${m}"><strong>${new Date(year, Number(m.slice(5)) - 1, 1).toLocaleDateString('en-US', { month: 'short' })}</strong></button>
+  <div class="small">${r.closed ? 'Closed' : r.statementReceived ? 'Statement in' : 'No statement'}</div>
+  <form data-act="month" data-m="${m}">
+    ${!r.statementReceived ? '<button class="link small" name="a" value="received">Statement in</button>' : ''}
+    ${r.closed ? '<button class="link small" name="a" value="reopen">Reopen</button>' : '<button class="link small" name="a" value="close">Close month</button>'}
+  </form></div>`;
+  }).join('')}</div>
+<p class="muted small">Closing a month counts its transactions toward the projected profit used by the wage plan and estimated tax.</p>
+</section>
+<section class="card"><h2>Profit and loss ${year}</h2>
+<div class="grid2">
+  <div><div class="muted small">Income</div><div class="big">${money0(books.pl.income)}</div></div>
+  <div><div class="muted small">Expenses</div><div class="big">${money0(books.pl.expense)}</div></div>
+  <div><div class="muted small">Net before owner pay</div><div class="big">${money0(books.pl.net)}</div></div>
+  <div><div class="muted small">Projected full year</div><div class="big">${money0(books.projection.projected)}</div><div class="muted small">${h(books.projection.basis)}</div></div>
+</div>
+${books.pl.uncategorized ? `<p class="flash warn">${books.pl.uncategorized} transaction(s) still need a category.</p>` : ''}
+</section>
+${qText ? `<section class="card"><h2>Questions for ${first}</h2><textarea readonly rows="${Math.min(10, books.openQuestions.length + 2)}" id="qtext">${h(qText)}</textarea><div class="row"><button data-copy="qtext">Copy</button><span class="muted small">Paste into a text or email, then record answers below.</span></div></section>` : ''}
+<section class="card"><h2>Transactions${S.txMonth && S.txMonth.startsWith(String(year)) ? ` · ${h(S.txMonth)} <button class="link small" data-month="">Show all</button>` : ''}</h2>
+<details><summary>Import a bank CSV or add a transaction</summary>
+<form data-act="csv" class="row"><label>Bank CSV <input type="file" name="csv" accept=".csv,text/csv" required></label><button>Import</button></form>
+<form data-act="tx" class="row">
+  <label>Date <input type="date" name="date" required></label>
+  <label>Description <input name="description" required></label>
+  <label>Amount (+ in, − out) <input type="number" step="0.01" name="amount" required class="short"></label>
+  <label>Category <select name="category">${catOpts('uncategorized')}</select></label>
+  <button>Add</button>
+</form></details>
+<div class="scroll"><table class="stacked"><thead><tr><th>Date</th><th>Description</th><th>Amount</th><th>Category and question</th></tr></thead><tbody>
+${shown.map((t) => `<tr${t.category === 'uncategorized' ? ' class="needs"' : ''}><td data-l="Date">${h(t.date)}</td><td data-l="Description">${h(t.description)}</td><td data-l="Amount" class="num">${money(t.amount)}</td>
+<td data-l="Category"><form data-act="txedit" data-id="${h(t._id)}" class="stack">
+  <select name="category" data-autosave aria-label="Category">${catOpts(t.category)}</select>
+  <input name="question" value="${h(t.question || '')}" placeholder="Question for the client" aria-label="Question">
+  ${t.question ? `<input name="answer" value="${h(t.answer || '')}" placeholder="Client's answer" aria-label="Answer">` : ''}
+  <button class="link small">Save</button></form></td></tr>`).join('') || '<tr><td colspan="4" class="muted">No transactions.</td></tr>'}
+</tbody></table></div>
+</section>`;
+}
+
+function estimatesTab(c, year, years) {
+  const est = years.length ? estimatedTax(c, year) : null;
+  if (!est) return `<section class="card"><h2>Estimated tax</h2><p class="muted">Set the client to active with a first payroll date on the Settings tab.</p></section>`;
+  const e = c.est || {};
+  const payments = estPaymentsFor(c.slug, year);
+  return `${yearBar(years, year)}
+<section class="card"><h2>${year} estimated tax: ${h(est.label)}</h2>
+<div class="grid2">
+  <div><div class="muted small">Projected tax</div><div class="big">${money0(est.projectedTax)}</div><div class="muted small">AGI ${money0(est.projection.agi)} · taxable ${money0(est.projection.taxable)} · QBI deduction ${money0(est.projection.qbiDeduction)}</div></div>
+  <div><div class="muted small">Required for the year (${h(est.method)})</div><div class="big">${money0(est.requiredAnnual)}</div></div>
+  <div><div class="muted small">Withholding for the full year</div><div class="big">${money0(est.withholding)}</div></div>
+  <div><div class="muted small">1040-ES paid</div><div class="big">${money0(est.totalPaid)}</div></div>
+</div>
+${est.nextDue ? `<p class="big">Recommended payment by ${h(fmtDate(est.nextDue.dueDate))}: ${money0(est.recommendedNext)}</p>` : ''}
+${est.extraWithholdingPerPaycheck ? `<p class="muted">Or add ${money(est.extraWithholdingPerPaycheck)} of extra withholding to each paycheck (W-4 Step 4c) to cover the rest of the year.</p>` : ''}
+${est.flags.map((f) => `<p class="flash warn">${h(f)}</p>`).join('')}
+<div class="scroll"><table class="stacked"><thead><tr><th>Due</th><th>Required by then</th><th>Withholding credit</th><th>1040-ES paid</th><th>Ahead or behind</th></tr></thead><tbody>
+${est.installments.map((i) => `<tr><td data-l="Due">${h(fmtDate(i.dueDate))}</td><td data-l="Required">${money0(i.required)}</td><td data-l="Withholding">${money0(i.withheldCredit)}</td><td data-l="Paid">${money0(i.estPaid)}</td><td data-l="Position" class="${i.position < 0 ? 'neg' : 'pos'}">${i.position < 0 ? 'Behind ' : 'Ahead '}${money0(Math.abs(i.position))}</td></tr>`).join('')}
+</tbody></table></div>
+<p class="muted small">Withholding counts as paid evenly through the year. Wages ${money0(est.wages)} and K-1 income ${money0(est.k1)} come from the wage plan and the books.</p>
+</section>
+<section class="card"><h2>Record a 1040-ES payment</h2>
+<form data-act="estpay" data-y="${year}" class="row">
+  <label>Date <input type="date" name="date" required></label>
+  <label>Amount <input type="number" step="0.01" name="amount" required class="short"></label>
+  <label>Confirmation <input name="confirmation"></label>
+  <label>Proof <input type="file" name="proof" accept=".pdf,image/*"></label>
+  <button class="pri">Save</button>
+</form>
+${payments.length ? `<ul class="plain">${payments.map((p) => `<li>${h(fmtDate(p.date))} · ${money(p.amount)}${p.confirmation ? ` · ${h(p.confirmation)}` : ''}${proofList(p.proof)}</li>`).join('')}</ul>` : ''}
+</section>
+<section class="card"><h2>Owner's tax details</h2>
+<form data-act="estset" class="gform">
+  <label>Filing status <select name="filingStatus">${[['single', 'Single'], ['mfj', 'Married filing jointly'], ['hoh', 'Head of household'], ['mfs', 'Married filing separately']].map(([v, l]) => `<option value="${v}"${(e.filingStatus || 'single') === v ? ' selected' : ''}>${l}</option>`).join('')}</select></label>
+  <label>Last year's total tax <input type="number" step="1" name="priorYearTax" value="${h(e.priorYearTax ?? '')}"></label>
+  <label>Last year's AGI <input type="number" step="1" name="priorYearAgi" value="${h(e.priorYearAgi ?? '')}"></label>
+  <label>Other household income <input type="number" step="1" name="otherIncome" value="${h(e.otherIncome ?? '')}"></label>
+  <label>Other withholding <input type="number" step="1" name="otherWithholding" value="${h(e.otherWithholding ?? '')}"></label>
+  <label>Credits (child tax credit and similar) <input type="number" step="1" name="credits" value="${h(e.credits ?? '')}"></label>
+  <button>Save</button>
+</form></section>`;
+}
+
+// ---------- calculator ----------
+function calcTab(c, year, years) {
+  if (!years.length) return `<section class="card"><h2>Calculator</h2><p class="muted">Set the client to active with a first payroll date on the Settings tab.</p></section>`;
+  const { plan, nextDate, dates } = planFor(c, year);
+  const freq = c.payFrequency;
+  const periods = E.PERIODS_PER_YEAR[freq];
+  const cs = S.calc && S.calc.slug === c.slug ? S.calc : { slug: c.slug, gross: plan.perPaycheck || '', profit: c.manualProfit ?? plan.projectedProfit ?? '', extra: '1' };
+  const est = estimatedTax(c, year);
+  let out = '';
+  if (!periods) out = '<p class="flash warn">Choose a pay schedule on the Settings tab first. The calculator needs to know how many paychecks a year.</p>';
+  else {
+    try {
+      const gross = Number(cs.gross) || 0;
+      const payDate = nextDate?.payDate || dates[dates.length - 1]?.payDate || `${year}-12-31`;
+      const p = previewPaycheck(c, payDate, gross);
+      const extra = cs.extra === '1' && est?.extraWithholdingPerPaycheck ? est.extraWithholdingPerPaycheck : 0;
+      const fitTotal = r2(p.fit + extra);
+      const toOwner = r2(p.net - extra);
+      const eftps = r2(p.liability941 + extra);
+      out = `<div class="grid2">
+<table class="kv"><caption class="muted small" style="text-align:left">Owner's paycheck</caption><tbody>
+<tr><th>Gross wages</th><td>${money(p.gross)}</td></tr>
+<tr><th>Federal income tax (IRS tables)</th><td>−${money(p.fit)}</td></tr>
+${extra ? `<tr><th>Extra federal tax to cover the full year</th><td>−${money(extra)}</td></tr>` : ''}
+<tr><th>Social Security (6.2%)</th><td>−${money(p.ssEe)}</td></tr>
+<tr><th>Medicare (1.45%)</th><td>−${money(p.medEe)}</td></tr>
+${p.addlMed ? `<tr><th>Additional Medicare (0.9%)</th><td>−${money(p.addlMed)}</td></tr>` : ''}
+<tr class="total"><th>Deposit into the owner's bank account</th><td>${money(toOwner)}</td></tr>
+</tbody></table>
+<table class="kv"><caption class="muted small" style="text-align:left">Company pays</caption><tbody>
+<tr><th>Employer Social Security (6.2%)</th><td>${money(p.ssEr)}</td></tr>
+<tr><th>Employer Medicare (1.45%)</th><td>${money(p.medEr)}</td></tr>
+<tr><th>Federal unemployment, FUTA (0.6%)</th><td>${money(p.futa)}</td></tr>
+<tr><th>Florida reemployment tax, RT-6 (${h((p.rt6Rate * 100).toFixed(2))}%)</th><td>${money(p.rt6)}</td></tr>
+<tr class="total"><th>Total cost to the company</th><td>${money(p.totalCost)}</td></tr>
+</tbody></table></div>
+<table class="kv" style="margin-top:10px"><caption class="muted small" style="text-align:left">Where the money goes</caption><tbody>
+<tr><th>To the owner's bank account</th><td>${money(toOwner)}</td></tr>
+<tr><th>To the IRS through EFTPS (federal tax + both halves of Social Security and Medicare)</th><td>${money(eftps)}</td></tr>
+<tr><th>FUTA (paid with the 940 unless it tops $500)</th><td>${money(p.futa)}</td></tr>
+<tr><th>To Florida DOR with the quarterly RT-6</th><td>${money(p.rt6)}</td></tr>
+<tr class="total"><th>Total out of the business account</th><td>${money(r2(toOwner + eftps + p.futa + p.rt6))}</td></tr>
+</tbody></table>
+${p.ssEe < r2(p.gross * 0.062) ? '<p class="muted small">Social Security stops for the year at the wage base, so it is lower on this check.</p>' : ''}
+${p.futa < r2(p.gross * 0.006) || p.rt6 < r2(p.gross * p.rt6Rate) ? '<p class="muted small">FUTA and RT-6 only apply to the first $7,000 of wages each year, so they are lower or zero on later checks.</p>' : ''}
+${p.provisionalTables ? '<p class="muted small">2027 withholding uses provisional tables built from the 2027 brackets until the IRS releases the official ones.</p>' : ''}`;
+    } catch (e) { out = `<p class="flash err">${h(e.message)}</p>`; }
+  }
+  const yearBlock = est ? `<section class="card"><h2>Full-year federal income tax, ${year}</h2>
+<table class="kv"><tbody>
+<tr><th>Wages for the year (${Math.round(plan.wagePct * 100)}% of profit)</th><td>${money0(est.wages)}</td></tr>
+<tr><th>K-1 profit (distributions side)</th><td>${money0(est.k1)}</td></tr>
+${Number(c.est?.otherIncome) ? `<tr><th>Other household income</th><td>${money0(c.est.otherIncome)}</td></tr>` : ''}
+<tr><th>Total income (AGI)</th><td>${money0(est.projection.agi)}</td></tr>
+<tr><th>Standard deduction</th><td>−${money0(est.projection.standardDeduction)}</td></tr>
+<tr><th>QBI deduction (20% of K-1)</th><td>−${money0(est.projection.qbiDeduction)}</td></tr>
+<tr><th>Taxable income</th><td>${money0(est.projection.taxable)}</td></tr>
+${bracketRows(year, est.projection.taxable, (c.est?.filingStatus || 'single'))}
+<tr class="total"><th>Federal income tax for the year</th><td>${money0(est.projectedTax)}</td></tr>
+<tr><th>Withheld from paychecks (IRS tables, full year)</th><td>${money0(est.withholdingAnnual)}</td></tr>
+<tr><th>Required to avoid a penalty (${h(est.method)})</th><td>${money0(est.requiredAnnual)}</td></tr>
+</tbody></table>
+<p>${est.extraWithholdingPerPaycheck ? `To cover the rest through payroll, withhold an extra <b>${money(est.extraWithholdingPerPaycheck)}</b> per paycheck (W-4 Step 4c), or pay 1040-ES estimates instead.` : 'Paycheck withholding already covers what is required for the year.'}</p>
+${est.projection.flags.map((f) => `<p class="flash warn small">${h(f)}</p>`).join('')}
+<p class="muted small">Enter last year's tax and AGI on the Estimated tax tab to use the safe harbor, which is often lower.</p>
+</section>` : '';
+  return `${yearBar(years, year)}
+<section class="card"><h2>Paycheck calculator</h2>
+<form data-act="calc" class="row">
+  <label>Gross pay per paycheck <input type="number" step="0.01" min="0" name="gross" value="${h(cs.gross)}" class="short" inputmode="decimal"></label>
+  <label>Profit for the year <input type="number" step="100" name="profit" value="${h(cs.profit)}" class="short" inputmode="decimal"></label>
+  <label class="check"><input type="checkbox" name="extra" value="1"${cs.extra === '1' ? ' checked' : ''}> Include extra withholding for the full-year tax</label>
+  <button class="pri">Calculate</button>
+</form>
+<p class="muted small">${h(FREQ[freq] || 'No pay schedule')} · ${periods || 0} paychecks a year. Changing the profit here updates the client's wage plan.</p>
+${out}
+</section>
+${yearBlock}`;
+}
+function bracketRows(year, taxable, fs) {
+  const t = E.TAX_TABLES[year];
+  const starts = t?.brackets?.[t.brackets[fs] ? fs : 'single'];
+  if (!Array.isArray(starts)) return '';
+  const rates = [0.10, 0.12, 0.22, 0.24, 0.32, 0.35, 0.37];
+  const rows = [];
+  for (let i = 0; i < starts.length; i++) {
+    const lo = starts[i], hi = i + 1 < starts.length ? starts[i + 1] : Infinity;
+    if (taxable <= lo) continue;
+    const amt = Math.min(taxable, hi) - lo;
+    rows.push(`<tr><th class="small">&nbsp;&nbsp;${Math.round(rates[i] * 100)}% bracket on ${money0(amt)}</th><td class="small">${money0(amt * rates[i])}</td></tr>`);
+  }
+  return rows.join('');
+}
+
+// ---------- monthly check ----------
+function monthlyCheck(c, ym) {
+  const year = Number(ym.slice(0, 4));
+  const rows = [];
+  const add = (st, label, v, why) => rows.push({ st, label, v, why });
+  if (!E.TAX_TABLES[year] || c.status !== 'active' || !c.startDate || ym < c.startDate.slice(0, 7)) return { rows, result: 'na' };
+  const all = payrunsFor(c.slug, year);
+  const runs = all.filter((r) => r.payDate.startsWith(ym));
+  const sched = E.clientPayDates(c, year).filter((d) => d.payDate.startsWith(ym));
+  if (!c.payFrequency) add('bad', 'Pay schedule', 'Not set', 'Choose a pay schedule in Settings.');
+  else add(runs.length >= sched.length ? 'ok' : (ym < todayISO().slice(0, 7) ? 'bad' : 'na'), 'Paychecks run', `${runs.length} of ${sched.length}`, runs.length >= sched.length ? '' : 'Run the missing paychecks on Run payroll.');
+  // recompute each paycheck from the IRS tables
+  const periods = E.PERIODS_PER_YEAR[c.payFrequency];
+  let mism = [];
+  if (periods) for (const r of runs) {
+    const re = E.computePaycheck({ year, gross: r.gross, periodsPerYear: periods, w4: c.w4, ytd: E.ytdFrom(all, year, r.payDate), rt6Rate: c.rt6Rate, healthInsurance: r.healthInsurance || 0 });
+    const d = Math.max(Math.abs(re.fit - r.fit), Math.abs(re.ssEe - r.ssEe), Math.abs(re.medEe + re.addlMed - r.medEe - r.addlMed));
+    if (d > 0.01) mism.push(`${r.payDate}: saved federal ${money(r.fit)}, recalculated ${money(re.fit)}`);
+  }
+  if (runs.length) add(mism.length ? 'bad' : 'ok', 'Withholding matches the IRS tables', mism.length ? `${mism.length} off` : 'Yes', mism.join('; ') + (mism.length ? '. If the W-4 changed after these checks, that explains it.' : ''));
+  const liability = sum(runs, 'liability941');
+  const net = sum(runs, 'net');
+  // paid with proof
+  const obs = obligationsFor(c);
+  const payOb = runs.map((r) => obs.find((o) => o.type === 'PAYROLL_RUN' && o.period === r.payDate));
+  const unpaid = payOb.filter((o) => !o || o.status !== 'done').length;
+  if (runs.length) add(unpaid ? (ym < todayISO().slice(0, 7) ? 'bad' : 'na') : 'ok', 'Owner paid, with proof', unpaid ? `${unpaid} not marked` : 'Yes', unpaid ? 'Mark each paycheck done with the bank transfer as proof.' : '');
+  // deposit
+  const dep = obs.find((o) => o.type === 'FED_DEPOSIT' && o.period === ym);
+  const q = Math.ceil(Number(ym.slice(5)) / 3);
+  const qDep = obs.find((o) => o.type === 'FED_DEPOSIT' && o.period === `${year}-Q${q}`);
+  if (liability > 0) {
+    if (dep) {
+      const paid = dep.status === 'done' ? Number(dep.paidAmount ?? dep.amount) : 0;
+      const diff = r2(paid - liability);
+      add(dep.status !== 'done' ? (dep.dueDate < todayISO() ? 'bad' : 'na') : Math.abs(diff) <= 0.01 ? 'ok' : 'bad', 'EFTPS deposit equals tax owed', `${money(paid)} of ${money(liability)}`,
+        dep.status !== 'done' ? `Due ${fmtDate(dep.dueDate)}.` : Math.abs(diff) <= 0.01 ? '' : `${diff < 0 ? 'Short' : 'Over'} by ${money(Math.abs(diff))}.`);
+    } else if (qDep) add('ok', 'EFTPS deposit', 'With the 941', `Quarter's tax is under $2,500, so ${money(liability)} for this month is paid with the Q${q} 941 (due ${fmtDate(qDep.dueDate)}).`);
+  }
+  // bank statement checks
+  const nm = Number(ym.slice(5)) === 12 ? `${year + 1}-01` : `${year}-${pad(Number(ym.slice(5)) + 1)}`;
+  const tx = Object.values(S.data.transactions).filter((t) => t.client === c.slug);
+  const haveStmt = tx.some((t) => t.month === ym);
+  if (runs.length) {
+    if (!haveStmt) add('na', 'Bank statement check', 'No statement yet', 'Import the bank statement on Books to check the transfers to the penny.');
+    else {
+      const bankNet = r2(-tx.filter((t) => t.month === ym && t.category === 'payroll_wages').reduce((a, t) => a + t.amount, 0));
+      add(Math.abs(bankNet - net) <= 0.01 ? 'ok' : 'bad', 'Bank: net pay sent to owner', `${money(bankNet)} vs ${money(net)}`, Math.abs(bankNet - net) <= 0.01 ? '' : 'Categorize the owner pay transfers as "Owner payroll (net pay)", or fix the amount sent.');
+      if (dep) {
+        const irs = r2(-tx.filter((t) => (t.month === ym || t.month === nm) && t.category === 'payroll_taxes' && /irs|usataxpymt|eftps|treas/i.test(t.description)).reduce((a, t) => a + t.amount, 0));
+        const have = tx.some((t) => t.month === nm);
+        add(Math.abs(irs - liability) <= 0.01 ? 'ok' : have ? 'bad' : 'na', 'Bank: IRS deposit cleared', `${money(irs)} vs ${money(liability)}`, Math.abs(irs - liability) <= 0.01 ? '' : have ? 'The EFTPS debit in the bank does not match. Check EFTPS history.' : "Waiting on next month's statement, when the deposit clears.");
+      }
+    }
+  }
+  // wage pace
+  if (c.payFrequency && E.TAX_TABLES[year]) {
+    const { plan, dates } = planFor(c, year);
+    const through = dates.filter((d) => d.payDate.slice(0, 7) <= ym).length;
+    const expected = r2((plan.annualTarget / (dates.length || 1)) * through);
+    const ytd = sum(all.filter((r) => r.payDate.slice(0, 7) <= ym), 'gross');
+    if (expected > 0) {
+      const off = r2(ytd - expected);
+      add(Math.abs(off) <= expected * 0.1 ? 'ok' : 'bad', `Wages on pace for ${Math.round(plan.wagePct * 100)}% of profit`, `${money0(ytd)} vs ${money0(expected)}`, Math.abs(off) <= expected * 0.1 ? '' : `${off < 0 ? 'Behind' : 'Ahead'} by ${money0(Math.abs(off))}; the next paychecks adjust automatically.`);
+    }
+  }
+  const m = S.data.months[`${c.slug}:${ym}`];
+  add(m?.closed ? 'ok' : 'na', 'Books closed', m?.closed ? 'Yes' : 'Not yet', '');
+  const result = rows.some((r) => r.st === 'bad') ? 'bad' : rows.some((r) => r.st === 'ok') ? 'ok' : 'na';
+  return { rows, result };
+}
+function checkTab(c) {
+  const t = todayISO();
+  const ym = S.checkMonth && S.checkMonth.length === 7 ? S.checkMonth : t.slice(0, 7);
+  const opts = [];
+  const y0 = Number((c.startDate || t).slice(0, 4));
+  for (let y = y0; y <= Number(t.slice(0, 4)) + 1; y++) for (let m = 1; m <= 12; m++) {
+    const v = `${y}-${pad(m)}`;
+    if (c.startDate && v < c.startDate.slice(0, 7)) continue;
+    opts.push(`<option value="${v}"${v === ym ? ' selected' : ''}>${new Date(y, m - 1, 1).toLocaleDateString('en-US', { month: 'long', year: 'numeric' })}</option>`);
+  }
+  const r = monthlyCheck(c, ym);
+  const label = { ok: 'All checks pass', bad: 'Something is off', na: 'Nothing to check yet' }[r.result];
+  return `<section class="card"><h2>Monthly check</h2>
+<div class="row"><label>Month <select data-checkmonth>${opts.join('')}</select></label> ${pill(r.result === 'ok' ? 'done' : r.result === 'bad' ? 'overdue' : '', label)}</div>
+${r.rows.length ? r.rows.map((x) => `<div class="chk ${x.st}"><span class="dot" aria-hidden="true"></span><span>${h(x.label)}</span><span class="v">${h(x.v)}</span>${x.why ? `<span class="why">${h(x.why)}</span>` : ''}</div>`).join('') : '<p class="muted">This client has not started payroll in this system for this month.</p>'}
+<p class="muted small">When you mark an EFTPS deposit done, enter the amount you actually paid so this check can compare it.</p>
+</section>`;
+}
+
+const kv = (obj) => `<table class="kv"><tbody>${Object.entries(obj).map(([k, v]) => `<tr><th>${h(k)}</th><td>${typeof v === 'number' && !/employees|rate/i.test(k) ? money(v) : h(v)}</td></tr>`).join('')}</tbody></table>`;
+function formsTab(c, year, years) {
+  if (!E.TAX_TABLES[year]) return '<p class="muted">No tax tables for this year.</p>';
+  const runs = payrunsFor(c.slug, year);
+  const deposits = (q) => r2(obligationsFor(c).filter((o) => o.type === 'FED_DEPOSIT' && o.status === 'done' && (o.period === `${year}-Q${q}` || (o.period.startsWith(`${year}-`) && !o.period.includes('Q') && Math.ceil(Number(o.period.slice(5)) / 3) === q))).reduce((s, o) => s + (o.amount || 0), 0));
+  const f941 = [1, 2, 3, 4].map((quarter) => E.form941({ year, quarter, payruns: runs, depositsMade: deposits(quarter) }));
+  const rt6 = [1, 2, 3, 4].map((quarter) => E.rt6Report({ year, quarter, payruns: runs, rt6Rate: c.rt6Rate }));
+  const f940 = E.form940({ year, payruns: runs });
+  const w2 = E.formW2({ year, payruns: runs });
+  return `${yearBar(years, year)}
+<p class="muted">Numbers come from saved paychecks only. Type them into the e-file service (941 and 940), Florida DOR (RT-6) and SSA Business Services Online (W-2 and W-3).</p>
+${f941.map((f) => `<details class="card"><summary>Form 941 · Q${f.quarter} ${year} · due ${h(fmtDate(f.dueDate))} · ${f.paychecks} paycheck(s)</summary>${kv(f.lines)}${kv(f.line16)}</details>`).join('')}
+${rt6.map((f) => `<details class="card"><summary>Florida RT-6 · Q${f.quarter} ${year} · due ${h(fmtDate(f.dueDate))}</summary>${kv(f.lines)}</details>`).join('')}
+<details class="card"><summary>Form 940 · ${year}</summary>${kv(f940.lines)}${f940.part5 ? kv(f940.part5) : ''}<p class="muted small">${h(f940.note)}</p></details>
+<details class="card"><summary>W-2 · ${year}</summary>${kv(w2.boxes)}<p class="muted small">W-3 totals are the same (one employee).</p></details>`;
+}
+
+function settingsTab(c) {
+  const w = c.w4;
+  const sel = (name, opts, cur) => `<select name="${name}">${opts.map(([v, l]) => `<option value="${h(v)}"${String(v) === String(cur ?? '') ? ' selected' : ''}>${h(l)}</option>`).join('')}</select>`;
+  return `<section class="card"><h2>Client settings</h2>
+<form data-act="settings" class="gform">
+  <label>Owner's name <input name="name" value="${h(c.name)}" required></label>
+  <label>Business name <input name="entity" value="${h(c.entity || '')}"></label>
+  <label>Status ${sel('status', [['active', 'Active'], ['prospect', 'Prospect'], ['inactive', 'Inactive']], c.status)}</label>
+  <label>First payroll in this system <input type="date" name="startDate" value="${h(c.startDate || '')}"></label>
+  <label>Pay schedule ${sel('payFrequency', [['', 'Choose'], ...Object.entries(FREQ)], c.payFrequency)}</label>
+  <label>Weekly or every 2 weeks: one known payday <input type="date" name="payAnchor" value="${h(c.payAnchor || '')}"></label>
+  <label>Payday on a weekend or holiday ${sel('payDateRule', [['prev', 'Pay the business day before'], ['next', 'Pay the business day after']], c.payDateRule)}</label>
+  <label>Florida RT-6 rate (%) <input type="number" step="0.01" name="rt6Rate" value="${h((c.rt6Rate * 100).toFixed(2))}"></label>
+  <label>Owner health insurance paid by the company, per year <input type="number" step="1" name="healthInsuranceAnnual" value="${h(c.healthInsuranceAnnual || 0)}"></label>
+  <label>941 tax for the quarter before the start date <input type="number" step="0.01" name="priorQuarterLiability" value="${h(c.priorQuarterLiability ?? '')}"></label>
+  <label>Lookback-period tax (monthly depositor up to $50,000) <input type="number" step="1" name="lookbackTotal" value="${h(c.lookbackTotal || 0)}"></label>
+  <label>EIN, last 4 digits only <input name="einLast4" inputmode="numeric" maxlength="4" pattern="\\d{4}" value="${h(c.einLast4 || '')}"></label>
+  <label>Dropbox folder <input name="dropboxPath" value="${h(c.dropboxPath || '')}" placeholder="/Client Name"></label>
+  <label>ADP files the 2026 year-end ${sel('adp2026', [['1', 'Yes'], ['0', 'No']], c.adp2026 ? '1' : '0')}</label>
+  <fieldset><legend>Owner's Form W-4</legend>
+    <label>Filing status ${sel('w4fs', [['single', 'Single or married filing separately'], ['mfj', 'Married filing jointly'], ['hoh', 'Head of household']], w.filingStatus)}</label>
+    <label class="check"><input type="checkbox" name="w4step2" value="1"${w.step2 ? ' checked' : ''}> Step 2 box checked</label>
+    <label>Step 3 dependents ($ per year) <input type="number" step="1" name="w4step3" value="${h(w.step3 || 0)}"></label>
+    <label>Step 4(a) other income <input type="number" step="1" name="w4step4a" value="${h(w.step4a || 0)}"></label>
+    <label>Step 4(b) deductions <input type="number" step="1" name="w4step4b" value="${h(w.step4b || 0)}"></label>
+    <label>Step 4(c) extra withholding per paycheck <input type="number" step="0.01" name="w4step4c" value="${h(w.step4c || 0)}"></label>
+  </fieldset>
+  <label class="wide">Notes <textarea name="notes" rows="3">${h(c.notes || '')}</textarea></label>
+  <button class="pri">Save settings</button>
+</form>
+<p class="muted small">Never enter Social Security numbers, full EINs or passwords here.</p>
+</section>`;
+}
+
+function route() {
+  const hash = location.hash.replace(/^#/, '');
+  if (hash === 'deadlines') return { view: 'deadlines' };
+  if (hash.startsWith('c-')) return { view: 'client', slug: hash.slice(2) };
+  return { view: 'home' };
+}
+const editing = () => { const a = document.activeElement; return a && app.contains(a) && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) && a.type !== 'file'; };
+function render(force) {
+  if (!force && editing()) { S.pending = true; return; }
+  S.pending = false;
+  M = new Map();
+  const r = route();
+  for (const a of nav.querySelectorAll('a')) a.toggleAttribute('aria-current', (a.getAttribute('href') === '#deadlines') === (r.view === 'deadlines') && r.view !== 'client');
+    if (S.state === 'loading') { app.innerHTML = '<p class="empty">Loading…</p>'; return; }
+  try {
+    app.innerHTML = r.view === 'deadlines' ? deadlinesView() : r.view === 'client' ? clientView(r.slug) : homeView();
+  } catch (e) {
+    app.innerHTML = `<p class="flash err">Something went wrong drawing this page: ${h(e.message)}</p>`;
+    console.error(e);
+  }
+}
+app.addEventListener('focusout', () => setTimeout(() => { if (S.pending && !editing()) render(); }, 0));
+
+// ---------------- writes ----------------
+const flash = (text, kind = 'ok') => { S.flash = { text, kind }; };
+const need = () => { if (!S.db) throw new Error('Saved data is not available in this view.'); };
+async function sha256(buf) { const d = await crypto.subtle.digest('SHA-256', buf); return [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, '0')).join(''); }
+async function uploadProofs(files) {
+  if (!files.length) return [];
+  if (!S.assets) throw new Error('File uploads are not available. Enter a confirmation number instead.');
+  const out = [];
+  for (const f of files) {
+    const buf = await f.arrayBuffer();
+    const hash = await sha256(buf);
+    const res = await S.assets.upload(new Blob([buf], { type: f.type || 'application/octet-stream' }));
+    out.push({ id: res.id, name: f.name, size: f.size, type: res.contentType || f.type || '', sha256: hash, at: new Date().toISOString() });
+  }
+  return out;
+}
+const findOb = (key) => allObligations().find((o) => o.key === key);
+const num = (v, d = null) => (v === undefined || v === '' || v === null ? d : Number(v));
+const curSlug = () => route().slug;
+
+const ACT = {
+  async addclient(fd) {
+    const slug = slugify(fd.name);
+    if (!slug) throw new Error('Enter a name.');
+    if (S.data.clients[slug]) throw new Error('A client with that name already exists.');
+    await S.db.doc(`clients/${slug}`).set({ name: fd.name.trim(), entity: fd.entity || null, status: fd.status || 'active', startDate: fd.startDate || null, payFrequency: fd.payFrequency || null, dropboxPath: fd.dropboxPath || null, wagePct: 0.4, rt6Rate: 0.027, adp2026: false, setup: {}, est: {} });
+    flash(`${fd.name} added. Fill in the Settings tab next.`);
+    S.keepFlash = true; S.tab = 'settings';
+    location.hash = `c-${slug}`;
+  },
+  async settings(fd) {
+    const slug = curSlug();
+    if (fd.einLast4 && !/^\d{4}$/.test(fd.einLast4)) throw new Error('EIN: enter only the last 4 digits.');
+    await S.db.doc(`clients/${slug}`).update({
+      name: fd.name, entity: fd.entity || null, status: fd.status || 'active', startDate: fd.startDate || null,
+      payFrequency: fd.payFrequency || null, payAnchor: fd.payAnchor || null, payDateRule: fd.payDateRule === 'next' ? 'next' : 'prev',
+      rt6Rate: num(fd.rt6Rate, 2.7) / 100, healthInsuranceAnnual: num(fd.healthInsuranceAnnual, 0), priorQuarterLiability: num(fd.priorQuarterLiability),
+      lookbackTotal: num(fd.lookbackTotal, 0), einLast4: fd.einLast4 || null, dropboxPath: fd.dropboxPath || null, adp2026: fd.adp2026 === '1', notes: fd.notes || '',
+      w4: { filingStatus: fd.w4fs || 'single', step2: fd.w4step2 === '1', step3: num(fd.w4step3, 0), step4a: num(fd.w4step4a, 0), step4b: num(fd.w4step4b, 0), step4c: num(fd.w4step4c, 0) },
+    });
+    flash('Settings saved. Deadlines updated.');
+  },
+  async wage(fd) {
+    const pct = Number(fd.wagePct);
+    if (!(pct >= 0 && pct <= 100)) throw new Error('Wage % must be between 0 and 100.');
+    await S.db.doc(`clients/${curSlug()}`).update({ wagePct: pct / 100, manualProfit: num(fd.manualProfit) });
+    flash('Wage plan updated.');
+  },
+  async calc(fd) {
+    const slug = curSlug();
+    S.calc = { slug, gross: fd.gross, profit: fd.profit, extra: fd.extra === '1' ? '1' : '0' };
+    const c = client(slug);
+    const prof = fd.profit === '' ? null : Number(fd.profit);
+    if (prof !== (c.manualProfit ?? null) && Number.isFinite(prof ?? 0)) {
+      await S.db.doc(`clients/${slug}`).update({ manualProfit: prof });
+      M = new Map();
+      const y = Number(todayISO().slice(0, 4));
+      const yy = yearsFor(client(slug)).includes(y) ? y : yearsFor(client(slug))[0];
+      if (yy) { const pl = planFor(client(slug), yy).plan; if (!fd.gross || Number(fd.gross) === Number(S.calc.prevPlan)) S.calc.gross = pl.perPaycheck; S.calc.prevPlan = pl.perPaycheck; }
+    }
+  },
+  async preview(fd) { S.preview = { slug: curSlug(), payDate: fd.payDate, gross: fd.gross }; },
+  async savepay(fd, files, ds) {
+    const c = client(curSlug());
+    const pc = previewPaycheck(c, ds.pd, ds.g);
+    const id = `${c.slug}:${pc.payDate}`;
+    if (S.data.payruns[id]) throw new Error('A paycheck for that date is already saved.');
+    const { ytdAfter, ...rest } = pc;
+    await S.db.doc(`payruns/${id}`).set({ ...rest, client: c.slug, year: pc.year, savedAt: new Date().toISOString() });
+    S.preview = null;
+    flash(`Paycheck saved: net ${money(pc.net)}. Pay the owner, then mark the paycheck done with proof on the Deadlines tab.`);
+  },
+  async done(fd, files, ds) {
+    const o = findOb(ds.k);
+    if (!o) throw new Error('Deadline not found.');
+    const prev = S.data.obligations[o.key] || {};
+    const conf = (fd.confirmation || '').trim() || prev.confirmation || '';
+    if (!files.length && !conf && !(prev.proof || []).length) throw new Error('Proof is required: attach a file (PDF or screenshot) or enter a confirmation number.');
+    const proof = [...(prev.proof || []), ...(await uploadProofs(files))];
+    const date = fd.completedAt || todayISO();
+    await S.db.doc(`obligations/${o.key}`).set({ client: o.clientSlug, type: o.type, period: o.period, dueDate: o.dueDate, title: o.title, amount: o.amount ?? null, status: 'done', completedAt: date, confirmation: conf || null, paidAmount: fd.paidAmount ? Number(fd.paidAmount) : (o.amount ?? null), proof, markedAt: new Date().toISOString() });
+    flash(date <= o.dueDate ? 'Marked done, on time.' : 'Marked done. It was filed after the due date, so it shows as late.');
+  },
+  async obstatus(fd, files, ds) {
+    const o = findOb(ds.k);
+    if (!o) throw new Error('Deadline not found.');
+    const prev = S.data.obligations[o.key] || {};
+    await S.db.doc(`obligations/${o.key}`).set({ client: o.clientSlug, type: o.type, period: o.period, dueDate: o.dueDate, title: o.title, amount: o.amount ?? null, proof: prev.proof || [], confirmation: prev.confirmation || null, status: fd.status === 'in_progress' ? 'in_progress' : 'not_started', completedAt: null });
+  },
+  async setup(fd, files, ds) {
+    const c = client(curSlug());
+    const prev = c.setup?.[ds.step] || {};
+    const proof = [...(prev.proof || []), ...(await uploadProofs(files))];
+    const ref = (fd.ref || '').trim();
+    const conf = (fd.confirmation || '').trim();
+    if (fd.status === 'done' && !proof.length && !conf && !ref) throw new Error('Proof is required to mark a setup step done: attach a file, enter a confirmation number, or give the Dropbox path of the document.');
+    await S.db.doc(`clients/${c.slug}`).update({ setup: { [ds.step]: { status: fd.status, date: fd.date || (fd.status === 'done' ? todayISO() : null), confirmation: conf || null, ref: ref || null, note: fd.note || '', proof } } });
+    flash('Setup step saved.');
+  },
+  async estset(fd) {
+    const c = client(curSlug());
+    const est = { ...c.est };
+    for (const k of ['priorYearTax', 'priorYearAgi', 'otherIncome', 'otherWithholding', 'credits']) est[k] = fd[k] === '' ? '' : Number(fd[k]);
+    est.filingStatus = fd.filingStatus;
+    await S.db.doc(`clients/${c.slug}`).update({ est });
+    flash('Saved.');
+  },
+  async estpay(fd, files, ds) {
+    const amount = Number(fd.amount);
+    if (!fd.date || !(amount > 0)) throw new Error('Enter a date and an amount.');
+    const proof = await uploadProofs(files);
+    await S.db.collection('estpayments').add({ client: curSlug(), taxYear: Number(ds.y), date: fd.date, amount, confirmation: fd.confirmation || null, proof });
+    flash('Payment recorded.');
+  },
+  async tx(fd) {
+    const amount = Number(fd.amount);
+    if (!fd.date || !fd.description || !Number.isFinite(amount)) throw new Error('Enter a date, description and amount.');
+    await S.db.collection('transactions').add({ client: curSlug(), date: fd.date, description: fd.description.slice(0, 300), amount, category: fd.category || 'uncategorized', month: fd.date.slice(0, 7), source: 'manual', question: null, answer: null });
+    flash('Transaction added.');
+  },
+  async csv(fd, files) {
+    if (!files.length) throw new Error('Choose a CSV file.');
+    const slug = curSlug();
+    const rows = parseCsv(await files[0].text());
+    if (rows.length < 2) throw new Error('The CSV has no data rows.');
+    const head = rows[0].map((x) => x.trim().toLowerCase());
+    const find = (...n) => head.findIndex((x) => n.some((k) => x.includes(k)));
+    const iD = find('date'), iDesc = find('description', 'memo', 'payee', 'name', 'details'), iA = find('amount'), iDr = find('debit', 'withdrawal'), iCr = find('credit', 'deposit');
+    if (iD < 0 || iDesc < 0 || (iA < 0 && iDr < 0 && iCr < 0)) throw new Error('Could not find Date, Description and Amount (or Debit and Credit) columns in the CSV.');
+    const seen = new Set(Object.values(S.data.transactions).filter((t) => t.client === slug).map((t) => `${t.date}|${t.amount}|${t.description}`));
+    let added = 0, skipped = 0;
+    for (const r of rows.slice(1)) {
+      const date = normDate(r[iD]);
+      let amount = iA >= 0 ? cash(r[iA]) : null;
+      if (amount === null) amount = (cash(r[iCr]) || 0) - Math.abs(cash(r[iDr]) || 0);
+      const description = String(r[iDesc] || '').trim().slice(0, 300);
+      const key = `${date}|${amount}|${description}`;
+      if (!date || !amount || seen.has(key)) { skipped++; continue; }
+      seen.add(key);
+      await S.db.collection('transactions').add({ client: slug, date, description, amount, category: 'uncategorized', month: date.slice(0, 7), source: files[0].name, question: null, answer: null });
+      added++;
+    }
+    flash(`Imported ${added} transaction(s); skipped ${skipped} blank or duplicate row(s).`);
+  },
+  async txedit(fd, files, ds) {
+    const t = S.data.transactions[ds.id];
+    if (!t) return;
+    const patch = {};
+    if (fd.category && fd.category !== t.category) patch.category = fd.category;
+    if ((fd.question || '') !== (t.question || '')) patch.question = fd.question || null;
+    if ('answer' in fd && (fd.answer || '') !== (t.answer || '')) patch.answer = fd.answer || null;
+    if (Object.keys(patch).length) await S.db.doc(`transactions/${ds.id}`).update(patch);
+  },
+  async firm(fd) {
+    await S.db.doc('months/__firm:eftps_batch').set({ client: '__firm', month: 'eftps_batch', closed: fd.a === 'done', closedAt: fd.a === 'done' ? new Date().toISOString() : null });
+  },
+  async restore(fd, files) {
+    if (!files.length) throw new Error('Choose a backup file.');
+    await store.restore(await files[0].text());
+    flash('Restored.');
+  },
+  async month(fd, files, ds) {
+    const slug = curSlug(), m = ds.m, id = `${slug}:${m}`;
+    const prev = S.data.months[id] || { client: slug, month: m, statementReceived: false, closed: false };
+    const next = { client: slug, month: m, statementReceived: !!prev.statementReceived, closed: !!prev.closed, closedAt: prev.closedAt || null };
+    if (fd.a === 'received') next.statementReceived = true;
+    if (fd.a === 'close') {
+      const unc = Object.values(S.data.transactions).filter((t) => t.client === slug && t.month === m && t.category === 'uncategorized').length;
+      if (unc) { S.txMonth = m; throw new Error(`${unc} transaction(s) in ${m} still need a category.`); }
+      Object.assign(next, { closed: true, statementReceived: true, closedAt: new Date().toISOString() });
+    }
+    if (fd.a === 'reopen') Object.assign(next, { closed: false, closedAt: null });
+    await S.db.doc(`months/${id}`).set(next);
+    flash(`${m} updated.`);
+  },
+};
+
+function parseCsv(text) {
+  const rows = []; let row = [], cell = '', q = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (q) { if (ch === '"' && text[i + 1] === '"') { cell += '"'; i++; } else if (ch === '"') q = false; else cell += ch; }
+    else if (ch === '"') q = true;
+    else if (ch === ',') { row.push(cell); cell = ''; }
+    else if (ch === '\n' || ch === '\r') { if (ch === '\r' && text[i + 1] === '\n') i++; row.push(cell); cell = ''; if (row.some((x) => x.trim())) rows.push(row); row = []; }
+    else cell += ch;
+  }
+  row.push(cell); if (row.some((x) => x.trim())) rows.push(row);
+  return rows;
+}
+function normDate(s) {
+  s = String(s ?? '').trim();
+  let m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+  if (m) return `${m[1]}-${pad(m[2])}-${pad(m[3])}`;
+  m = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{2,4})/);
+  if (m) return `${m[3].length === 2 ? '20' + m[3] : m[3]}-${pad(m[1])}-${pad(m[2])}`;
+  return null;
+}
+function cash(s) { const t = String(s ?? '').replace(/[$,\s]/g, ''); if (!t) return null; const neg = /^\(.*\)$/.test(t); const n = Number(t.replace(/[()]/g, '')); return Number.isFinite(n) ? (neg ? -n : n) : null; }
+
+// ---------------- events ----------------
+app.addEventListener('submit', async (e) => {
+  const f = e.target.closest('form[data-act]');
+  if (!f) return;
+  e.preventDefault();
+  if (S.busy) return;
+  const fd = {};
+  for (const [k, v] of new FormData(f)) if (typeof v === 'string') fd[k] = v;
+  if (e.submitter?.name) fd[e.submitter.name] = e.submitter.value;
+  const files = [...f.querySelectorAll('input[type=file]')].flatMap((i) => [...i.files]);
+  const btns = f.querySelectorAll('button');
+  S.busy = true; btns.forEach((b) => { b.disabled = true; });
+  try { need(); S.flash = null; await ACT[f.dataset.act](fd, files, f.dataset); }
+  catch (err) { flash(err?.message || String(err), 'err'); }
+  finally { S.busy = false; document.activeElement?.blur?.(); render(true); if (S.flash) app.querySelector('.flash')?.scrollIntoView({ block: 'nearest' }); }
+});
+app.addEventListener('change', (e) => {
+  const el = e.target;
+  if (el.matches('select[data-autosave]')) el.form.requestSubmit();
+  if (el.matches('select[data-checkmonth]')) { S.checkMonth = el.value; render(true); return; }
+  if (el.matches('select[data-filter]')) { S.filter[el.dataset.filter] = el.value; render(true); }
+});
+app.addEventListener('click', async (e) => {
+  const fa = e.target.closest('a[data-file]');
+  if (fa) {
+    e.preventDefault();
+    const w = window.open('', '_blank');
+    try { const url = await store.assets.open(fa.dataset.file); if (w) w.location = url; else location.href = url; }
+    catch (err) { w?.close(); flash(err.message, 'err'); render(true); }
+    return;
+  }
+  const bk = e.target.closest('button[data-backup]');
+  if (bk) {
+    const blob = await store.backup();
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob); a.download = `payroll-backup-${todayISO()}.json`;
+    document.body.appendChild(a); a.click(); a.remove();
+    return;
+  }
+  const b = e.target.closest('button');
+  if (!b || b.closest('form')) return;
+  if (b.dataset.tab) { S.tab = b.dataset.tab; S.flash = null; try { localStorage.setItem('payroll.tab2', S.tab); } catch { /* ignore */ } render(true); scrollTo({ top: 0 }); }
+  else if (b.dataset.year) { S.year = Number(b.dataset.year); render(true); }
+  else if (b.dataset.show) { S.show = b.dataset.show; render(true); }
+  else if ('month' in b.dataset) { S.txMonth = b.dataset.month || null; render(true); }
+  else if ('stub' in b.dataset) { S.stub = b.dataset.stub ? { slug: curSlug(), payDate: b.dataset.stub } : null; render(true); if (S.stub) document.getElementById('stub')?.scrollIntoView({ block: 'nearest' }); }
+  else if (b.dataset.delpay) {
+    const id = `${curSlug()}:${b.dataset.delpay}`;
+    const ob = S.data.obligations[`${curSlug()}:PAYROLL_RUN:${b.dataset.delpay}`];
+    if (ob?.status === 'done') { flash('This paycheck is marked done with proof. Reopen it on the Deadlines tab first.', 'err'); render(true); return; }
+    if (b.dataset.confirm !== '1') { b.dataset.confirm = '1'; b.textContent = 'Tap again to delete'; return; }
+    try { await S.db.doc(`payruns/${id}`).delete(); flash('Paycheck deleted.'); } catch (err) { flash(err?.message || String(err), 'err'); }
+    render(true);
+  } else if (b.dataset.copy) {
+    const t = document.getElementById(b.dataset.copy);
+    try { await navigator.clipboard.writeText(t.value); b.textContent = 'Copied'; } catch { t.select(); b.textContent = 'Select and copy'; }
+  }
+});
+addEventListener('hashchange', () => { S.calc = null; S.checkMonth = null; if (!S.keepFlash) S.flash = null; S.keepFlash = false; S.preview = null; S.stub = null; S.txMonth = null; S.year = null; scrollTo({ top: 0 }); render(true); });
+
+// ---------------- data ----------------
+function connect() {
+  S.db = store.db; S.assets = store.assets;
+  navigator.storage?.persist?.().catch(() => {});
+  for (const col of COLLECTIONS) {
+    store.db.collection(col).onSnapshot((snap) => {
+      const m = {};
+      for (const d of snap.docs) m[d.id] = { ...d.data(), _id: d.id };
+      S.data[col] = m;
+      S.answered.add(col);
+      if (S.state === 'loading' && S.answered.size === COLLECTIONS.length) S.state = 'ready';
+      if (S.state === 'ready') render();
+    });
+  }
+}
+
+function start(saved) {
+  if (saved?.tab) S.tab = saved.tab;
+  if (saved?.filter) S.filter = saved.filter;
+  render(true);
+  connect();
+}
+start({});
+}
