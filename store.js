@@ -1,6 +1,6 @@
 // On-device storage for the payroll page, the same way the owner's other pages save:
 // records in localStorage, proof files in IndexedDB. Exposes the small db/assets API app.js uses.
-import { SEED } from './seed.js?v=1798142639';
+import { SEED } from './seed.js?v=1798142818';
 
 const KEY = 'payroll.data.v1';
 const listeners = [];
@@ -97,4 +97,4 @@ export async function restore(text) {
   for (const col of new Set(listeners.map((l) => l.col))) notify(col);
 }
 
-load();
+if (!location.hash.startsWith('#r=')) load();

@@ -1,8 +1,8 @@
 // Payroll dashboard for single-member S-corp clients.
 // Data lives in this page's private database (db); proof files in its asset store.
 // All tax math comes from ./engine (same code as the tested server version).
-import * as E from './engine/index.js?v=1798142639';
-import * as store from './store.js?v=1798142639';
+import * as E from './engine/index.js?v=1798142818';
+import * as store from './store.js?v=1798142818';
 
 {
 const app = document.getElementById('app');
@@ -37,10 +37,12 @@ const STEPS = [
   { step: 'efile_service', label: 'Added to e-file service', hint: 'Screenshot of the business in your e-file account' },
   { step: 'statement_link', label: 'Bank statement link sent', hint: 'Screenshot of the message or the Dropbox file request link' },
 ];
-const TABS = [['setup', 'Checklist'], ['calc', 'Calculator'], ['check', 'Monthly check'], ['payroll', 'Run payroll'], ['deadlines', 'Deadlines & proof'], ['books', 'Books'], ['estimates', 'Estimated tax'], ['forms', 'Forms'], ['settings', 'Settings']];
+const TABS = [['setup', 'Checklist'], ['summary', 'Year summary'], ['calc', 'Calculator'], ['check', 'Monthly check'], ['payroll', 'Run payroll'], ['deadlines', 'Deadlines & proof'], ['books', 'Books'], ['estimates', 'Estimated tax'], ['forms', 'Forms'], ['settings', 'Settings']];
 const HUES = ['--s1', '--s2', '--s3', '--s4', '--s5', '--s6', '--s7', '--s8'];
 const hueOf = (slug) => `var(${HUES[[...slug].reduce((a, ch) => (a * 31 + ch.charCodeAt(0)) >>> 0, 7) % HUES.length]})`;
 const initials = (name) => name.split(/\s+/).filter(Boolean).map((w) => w[0]).slice(0, 2).join('').toUpperCase();
+const KINDS = Object.fromEntries(E.CATEGORIES.map((x) => [x.code, x.kind]));
+const CATNAME = Object.fromEntries(E.CATEGORIES.map((x) => [x.code, x.name]));
 const COLLECTIONS = ['clients', 'payruns', 'obligations', 'transactions', 'months', 'estpayments'];
 
 const S = {
@@ -337,6 +339,7 @@ function clientView(slug) {
   const year = S.year && (years.includes(S.year) || S.tab === 'books') ? S.year : (years.includes(ty) ? ty : years[0] || ty);
   let body = '';
   if (S.tab === 'setup') body = setupTab(c);
+  else if (S.tab === 'summary') body = summaryView(buildSummary(c, summaryYear(c)), false);
   else if (S.tab === 'calc') body = calcTab(c, year, years);
   else if (S.tab === 'check') body = checkTab(c);
   else if (S.tab === 'payroll') body = payrollTab(c, year, years);
@@ -363,6 +366,8 @@ function scheduleLabel(o) {
   if (o.type === 'FUTA_DEPOSIT') return `FUTA deposit · ${p}`;
   if (o.type === 'F940') return `Form 940 · ${p}`;
   if (o.type === 'W2W3') return `W-2 and W-3 · ${p}`;
+  const en = p.match(/^(\d{4})-(\d)$/);
+  if (o.type === 'EST_TAX' && en) return `1040-ES payment · ${['1st', '2nd', '3rd', '4th'][Number(en[2]) - 1]} for ${en[1]}`;
   return `${E.OBLIGATION_TYPES[o.type] || o.type} · ${p}`;
 }
 function filingsChecklist(c) {
@@ -767,6 +772,118 @@ ${r.rows.length ? r.rows.map((x) => `<div class="chk ${x.st}"><span class="dot" 
 </section>`;
 }
 
+// ---------- client year summary (also the page clients open from a shared link) ----------
+function summaryYear(c) {
+  const years = yearsFor(c);
+  const ty = Number(todayISO().slice(0, 4));
+  return years.includes(ty) ? ty : years.find((y) => y > ty) || years[years.length - 1] || ty;
+}
+function buildSummary(c, year) {
+  const runs = payrunsFor(c.slug, year);
+  const tx = txFor(c.slug, year);
+  const books = E.profitAndLoss(tx);
+  const est = estimatedTax(c, year);
+  const plan = E.TAX_TABLES[year] && c.payFrequency ? planFor(c, year).plan : null;
+  const distributions = r2(-tx.filter((t) => t.category === 'distribution').reduce((a, t) => a + t.amount, 0));
+  const estPaid = sum(estPaymentsFor(c.slug, year), 'amount');
+  const t = todayISO();
+  const cats = Object.entries(books.byCategory).filter(([k]) => KINDS[k] === 'income' || KINDS[k] === 'expense').map(([k, v]) => [CATNAME[k] || k, r2(v)]).sort((a, b) => Math.abs(b[1]) - Math.abs(a[1])).slice(0, 8);
+  const sched = obligationsFor(c).filter((o) => ['FED_DEPOSIT', 'F941', 'RT6', 'F940', 'W2W3', 'EST_TAX'].includes(o.type) && !(o.type === 'FED_DEPOSIT' && /Q/.test(String(o.period))))
+    .filter((o) => o.status !== 'done' || o.completedAt >= E.addDays(t, -60)).sort((a, b) => a.dueDate.localeCompare(b.dueDate)).slice(0, 8)
+    .map((o) => [scheduleLabel(o), o.dueDate, o.status === 'done' ? 1 : 0]);
+  return {
+    v: 1, name: c.name, entity: c.entity || '', year, asOf: t,
+    earned: { wages: sum(runs, 'gross'), dist: distributions, profit: books.net, checks: runs.length },
+    paid: { fit: sum(runs, 'fit'), fica: r2(sum(runs, 'ssEe') + sum(runs, 'medEe') + sum(runs, 'addlMed')), company: r2(sum(runs, 'ssEr') + sum(runs, 'medEr') + sum(runs, 'futa') + sum(runs, 'rt6')), est: estPaid, net: sum(runs, 'net') },
+    proj: est ? { profit: plan?.projectedProfit ?? null, wages: est.wages, k1: est.k1, agi: est.projection.agi, taxable: est.projection.taxable, tax: est.projectedTax, wh: est.withholding, estPaid: est.totalPaid, left: r2(Math.max(0, est.projectedTax - est.withholding - est.totalPaid)), label: est.label, next: est.nextDue ? [est.nextDue.dueDate, est.recommendedNext] : null } : null,
+    setup: setupFor(c).map((s) => [s.label, s.status === 'done' ? 1 : 0]),
+    sched,
+    books: { income: books.income, expense: books.expense, net: books.net, cats, closed: Object.values(monthsFor(c.slug, year)).filter((m) => m.closed).length, q: booksSummary(c, year).openQuestions.slice(0, 10).map((q) => [q.date, q.description, q.amount, q.question]) },
+  };
+}
+const bar = (a, b) => { const p = b > 0 ? Math.max(0, Math.min(100, (a / b) * 100)) : 0; return `<div class="bar2" role="img" aria-label="${Math.round(p)}%"><i style="width:${p.toFixed(1)}%"></i></div>`; };
+function summaryView(s, shared) {
+  const m = (v) => money0(Number(v) || 0);
+  const p = s.proj;
+  const setupLeft = (s.setup || []).filter((x) => !x[1]).length;
+  return `<section class="card"><h2>${h(s.year)} at a glance</h2>
+<p class="muted small">As of ${h(fmtDate(s.asOf))}</p>
+<div class="tracker">
+  <div><div class="muted small">Income earned so far</div><div class="big">${m(Number(s.earned.wages) + Number(s.earned.dist))}</div><div class="muted small">Wages ${m(s.earned.wages)} · Distributions ${m(s.earned.dist)}</div>
+    ${p ? `${bar(Number(s.earned.wages) + Number(s.earned.dist), Number(p.wages) + Math.max(0, Number(p.k1)))}<div class="muted small">Projected for the year: ${m(Number(p.wages) + Math.max(0, Number(p.k1)))}</div>` : ''}</div>
+  <div><div class="muted small">Federal income tax paid so far</div><div class="big">${m(Number(s.paid.fit) + Number(s.paid.est))}</div><div class="muted small">Withheld from paychecks ${m(s.paid.fit)} · Estimated payments ${m(s.paid.est)}</div>
+    ${p ? `${bar(Number(s.paid.fit) + Number(s.paid.est), p.tax)}<div class="muted small">Projected tax for the year: ${m(p.tax)}</div>` : ''}</div>
+</div>
+</section>
+${p ? `<section class="card"><h2>Projection for ${h(s.year)}</h2>
+<table class="kv"><tbody>
+<tr><th>Business profit</th><td>${p.profit == null ? '—' : m(p.profit)}</td></tr>
+<tr><th>Paid to you as wages</th><td>${m(p.wages)}</td></tr>
+<tr><th>Left in the business (K-1)</th><td>${m(p.k1)}</td></tr>
+<tr><th>Taxable income</th><td>${m(p.taxable)}</td></tr>
+<tr class="total"><th>Federal income tax for the year</th><td>${m(p.tax)}</td></tr>
+<tr><th>Covered by paycheck withholding</th><td>${m(p.wh)}</td></tr>
+<tr><th>Estimated payments made</th><td>${m(p.estPaid)}</td></tr>
+<tr class="total"><th>Still to cover</th><td>${m(p.left)}</td></tr>
+</tbody></table>
+${p.next && Number(p.next[1]) > 0 ? `<p class="big">Next estimated payment: <b>${m(p.next[1])}</b> by ${h(fmtDate(p.next[0]))}</p>` : ''}
+${p.label ? `<p class="muted">Estimated payments so far: ${h(p.label)}</p>` : ''}
+</section>` : ''}
+<section class="card"><h2>Payroll so far</h2>
+<table class="kv"><tbody>
+<tr><th>Paychecks run</th><td>${h(s.earned.checks)}</td></tr>
+<tr><th>Gross wages</th><td>${m(s.earned.wages)}</td></tr>
+<tr><th>Federal tax withheld</th><td>${m(s.paid.fit)}</td></tr>
+<tr><th>Social Security and Medicare withheld</th><td>${m(s.paid.fica)}</td></tr>
+<tr><th>Deposited to your bank account</th><td>${m(s.paid.net)}</td></tr>
+<tr><th>Payroll taxes paid by the company</th><td>${m(s.paid.company)}</td></tr>
+</tbody></table></section>
+<section class="card"><h2>What's coming up</h2>
+${(s.sched || []).length ? `<ul class="plain">${s.sched.map((x) => `<li class="chk ${x[2] ? 'ok' : x[1] < todayISO() ? 'bad' : 'na'}"><span class="dot" aria-hidden="true"></span><span>${h(x[0])}</span><span class="v">${dueTag(String(x[1]), !!x[2], '')}</span></li>`).join('')}</ul>` : '<p class="muted">Nothing scheduled yet.</p>'}
+</section>
+<section class="card"><h2>Setup</h2>
+<p>${setupLeft ? `${setupLeft} of ${s.setup.length} steps left` : 'All done ✓'}</p>
+${setupLeft ? `<ol class="plain">${s.setup.map((x, i) => `<li class="chk ${x[1] ? 'ok' : 'na'}"><span class="dot" aria-hidden="true"></span><span>${i + 1}. ${h(x[0])}</span><span class="v">${x[1] ? 'Done' : 'Open'}</span></li>`).join('')}</ol>` : ''}
+</section>
+<section class="card"><h2>Books, ${h(s.year)}</h2>
+<p class="muted small">${h(s.books.closed)} month${s.books.closed === 1 ? '' : 's'} closed</p>
+<table class="kv"><tbody>
+<tr><th>Income</th><td>${m(s.books.income)}</td></tr>
+<tr><th>Expenses</th><td>${m(s.books.expense)}</td></tr>
+<tr class="total"><th>Profit</th><td>${m(s.books.net)}</td></tr>
+${(s.books.cats || []).map((x) => `<tr><th class="small">&nbsp;&nbsp;${h(x[0])}</th><td class="small">${m(Math.abs(x[1]))}</td></tr>`).join('')}
+</tbody></table>
+${(s.books.q || []).length ? `<h3>Questions for you</h3><ul class="plain">${s.books.q.map((q) => `<li>${h(fmtDate(q[0]))} · ${h(q[1])} · ${money(q[2])}<div class="small">${h(q[3])}</div></li>`).join('')}</ul>` : ''}
+</section>
+${shared ? '' : `<section class="card"><h2>Send to client</h2><p class="small">Makes a private link to this summary that your client can open without logging in. The numbers are inside the link itself, so send a new link when you want them to see an update.</p><button class="pri" data-share-summary>Send to client</button><div id="shareOut"></div></section>`}`;
+}
+const b64u = (bytes) => btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const unb64u = (s) => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((s.length + 3) % 4)), (ch) => ch.charCodeAt(0));
+async function packSummary(obj) {
+  const raw = new TextEncoder().encode(JSON.stringify(obj));
+  if (typeof CompressionStream === 'function') {
+    const z = new Uint8Array(await new Response(new Blob([raw]).stream().pipeThrough(new CompressionStream('deflate-raw'))).arrayBuffer());
+    return 'z' + b64u(z);
+  }
+  return 'j' + b64u(raw);
+}
+async function unpackSummary(s) {
+  const bytes = unb64u(s.slice(1));
+  const raw = s[0] === 'z' ? new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer()) : bytes;
+  const o = JSON.parse(new TextDecoder().decode(raw));
+  if (!o || o.v !== 1) throw new Error('This link is not a client summary.');
+  return o;
+}
+async function renderShared() {
+  document.querySelector('header.top nav')?.remove();
+  const brand = document.querySelector('header.top .brand'); if (brand) { brand.removeAttribute('href'); brand.lastChild.textContent = 'Your S-corp dashboard'; }
+  try {
+    const s = await unpackSummary(location.hash.slice(3));
+    document.title = `${s.name} · ${s.year} summary`;
+    app.innerHTML = `<div class="hero" style="--mod:var(--s1)"><div class="chead"><div><h1>${h(s.name)}</h1><div class="muted">${h(s.entity)}</div></div></div></div>${summaryView(s, true)}<p class="muted small">Prepared by your accountant. Questions? Just reply to the message this link came in.</p>`;
+  } catch (e) { app.innerHTML = `<p class="flash err">This summary link is incomplete or damaged. Ask for a new one.</p>`; }
+}
+
 const kv = (obj) => `<table class="kv"><tbody>${Object.entries(obj).map(([k, v]) => `<tr><th>${h(k)}</th><td>${typeof v === 'number' && !/employees|rate/i.test(k) ? money(v) : h(v)}</td></tr>`).join('')}</tbody></table>`;
 function formsTab(c, year, years) {
   if (!E.TAX_TABLES[year]) return '<p class="muted">No tax tables for this year.</p>';
@@ -1063,6 +1180,16 @@ app.addEventListener('submit', async (e) => {
   catch (err) { flash(err?.message || String(err), 'err'); }
   finally { S.busy = false; document.activeElement?.blur?.(); render(true); if (S.flash) app.querySelector('.flash')?.scrollIntoView({ block: 'nearest' }); }
 });
+app.addEventListener('click', async (e) => {
+  const b = e.target.closest('[data-share-summary]');
+  if (!b) return;
+  const c = client(curSlug());
+  const url = `${location.origin}${location.pathname}#r=${await packSummary(buildSummary(c, summaryYear(c)))}`;
+  const out = app.querySelector('#shareOut');
+  if (navigator.share) { try { await navigator.share({ title: `${c.name}: your ${summaryYear(c)} summary`, url }); return; } catch (err) { if (err?.name === 'AbortError') return; } }
+  try { await navigator.clipboard.writeText(url); if (out) out.innerHTML = '<p class="flash ok">Link copied. Paste it into a text or email to your client.</p>'; }
+  catch { if (out) { out.innerHTML = `<textarea readonly rows="4" style="width:100%">${h(url)}</textarea>`; out.querySelector('textarea').select(); } }
+});
 app.addEventListener('change', (e) => {
   const el = e.target;
   if (el.matches('select[data-autosave]')) el.form.requestSubmit();
@@ -1105,7 +1232,7 @@ app.addEventListener('click', async (e) => {
     try { await navigator.clipboard.writeText(t.value); b.textContent = 'Copied'; } catch { t.select(); b.textContent = 'Select and copy'; }
   }
 });
-addEventListener('hashchange', () => { S.calc = null; S.checkMonth = null; if (!S.keepFlash) S.flash = null; S.keepFlash = false; S.preview = null; S.stub = null; S.txMonth = null; S.year = null; scrollTo({ top: 0 }); render(true); });
+addEventListener('hashchange', () => { if (location.hash.startsWith('#r=')) { location.reload(); return; } S.calc = null; S.checkMonth = null; if (!S.keepFlash) S.flash = null; S.keepFlash = false; S.preview = null; S.stub = null; S.txMonth = null; S.year = null; scrollTo({ top: 0 }); render(true); });
 
 // ---------------- data ----------------
 function connect() {
@@ -1129,5 +1256,5 @@ function start(saved) {
   render(true);
   connect();
 }
-start({});
+if (location.hash.startsWith('#r=')) renderShared(); else start({});
 }

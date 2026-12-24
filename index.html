@@ -49,7 +49,7 @@ dl.mini dt{color:var(--muted)}dl.mini dd{margin:0}
 .pill.red,.pill.overdue,.pill.late{background:var(--red-bg);color:var(--red)}
 .pill.yellow,.pill.soon{background:var(--amb-bg);color:var(--amb)}
 .pill.green,.pill.done,.pill.ok{background:var(--ok-bg);color:var(--ok)}
-ul.obs,ul.steps,ol.steps,ul.plain{list-style:none;padding:0;margin:0}
+ul.obs,ul.steps,ol.steps,ul.plain,ol.plain{list-style:none;padding:0;margin:0}
 .ob,.step{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px 12px;background:var(--card);border:1px solid var(--line);border-left:5px solid var(--line);border-radius:10px;padding:10px 12px;margin-bottom:8px}
 .ob.overdue,.ob.late,.step.open{border-left-color:var(--red)}.ob.soon,.step.in_progress{border-left-color:var(--amb)}.ob.done,.step.done{border-left-color:var(--ok)}
 .ob details,.ob>form,.step details{grid-column:1/-1}
@@ -123,11 +123,12 @@ td.neg{color:var(--red);font-weight:600}td.pos{color:var(--ok)}
 .stacked thead{display:none}.stacked tr{display:grid;padding-block:10px;border-bottom:1px solid var(--line)}.stacked td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stacked td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;color:var(--muted)}.stacked td:empty{display:none}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
 ol.steps{list-style:none;padding:0;margin:0}ol.steps .step{align-items:center}.tog{min-width:76px;padding:8px 12px;border-radius:999px;border:1px solid var(--line2);background:transparent;color:var(--red);font-weight:700}.tog.on{background:var(--ok);border-color:var(--ok);color:#06140e}.num{color:var(--muted);font-variant-numeric:tabular-nums;margin-right:2px}
+.tracker{display:grid;gap:16px}@media(min-width:720px){.tracker{grid-template-columns:1fr 1fr}}.bar2{height:10px;border-radius:99px;background:var(--line);overflow:hidden;margin:8px 0 4px}.bar2 i{display:block;height:100%;background:var(--ok);border-radius:99px}
 </style>
 </head>
 <body>
 <header class="top"><div class="bar"><a class="brand" href="#"><i></i>Payroll</a><nav id="nav"><a href="#">Clients</a><a href="#deadlines">All deadlines</a></nav></div></header>
 <main id="app"><p class="empty">Loading your clients…</p></main>
-<script type="module" src="app.js?v=1798142639"></script>
+<script type="module" src="app.js?v=1798142818"></script>
 </body>
 </html>
