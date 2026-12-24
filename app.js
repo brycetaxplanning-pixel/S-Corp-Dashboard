@@ -1,8 +1,8 @@
 // Payroll dashboard for single-member S-corp clients.
 // Data lives in this page's private database (db); proof files in its asset store.
 // All tax math comes from ./engine (same code as the tested server version).
-import * as E from './engine/index.js?v=1798142514';
-import * as store from './store.js?v=1798142514';
+import * as E from './engine/index.js?v=1798142639';
+import * as store from './store.js?v=1798142639';
 
 {
 const app = document.getElementById('app');
@@ -353,29 +353,41 @@ ${body}`;
 }
 const yearBar = (years, year) => (years.length > 1 ? `<div class="years">${years.map((y) => `<button data-year="${y}"${y === year ? ' aria-current="page"' : ''}>${y}</button>`).join('')}</div>` : '');
 
+function scheduleLabel(o) {
+  const p = String(o.period || '');
+  const mon = (ym) => new Date(Number(ym.slice(0, 4)), Number(ym.slice(5, 7)) - 1, 1).toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
+  const qy = p.match(/^(\d{4})-Q(\d)$/);
+  if (o.type === 'F941') return `Form 941 · Q${qy?.[2]} ${qy?.[1]}`;
+  if (o.type === 'RT6') return `Florida RT-6 · Q${qy?.[2]} ${qy?.[1]}`;
+  if (o.type === 'FED_DEPOSIT') return qy ? `Federal tax deposit · Q${qy[2]} ${qy[1]}` : `Federal tax deposit · ${mon(p)}`;
+  if (o.type === 'FUTA_DEPOSIT') return `FUTA deposit · ${p}`;
+  if (o.type === 'F940') return `Form 940 · ${p}`;
+  if (o.type === 'W2W3') return `W-2 and W-3 · ${p}`;
+  return `${E.OBLIGATION_TYPES[o.type] || o.type} · ${p}`;
+}
 function filingsChecklist(c) {
-  const years = yearsFor(c);
-  if (!years.length) return '';
-  const ty = Number(todayISO().slice(0, 4));
-  const y = years.includes(ty + (Number(todayISO().slice(5, 7)) >= 12 ? 1 : 0)) ? ty + (Number(todayISO().slice(5, 7)) >= 12 ? 1 : 0) : years[years.length - 1];
-  const obs = obligationsFor(c).filter((o) => o.period && String(o.period).startsWith(String(y)) && ['F941', 'RT6', 'F940', 'W2W3', 'FUTA_DEPOSIT'].includes(o.type) || (o.type === 'F940' || o.type === 'W2W3') && o.period === String(y));
-  const q = (n) => obs.filter((o) => o.period === `${y}-Q${n}` && (o.type === 'F941' || o.type === 'RT6'));
-  const annual = obs.filter((o) => o.type === 'F940' || o.type === 'W2W3' || o.type === 'FUTA_DEPOSIT');
-  const row = (o) => `<li class="chk ${o.status === 'done' ? 'ok' : o.health === 'overdue' ? 'bad' : 'na'}"><span class="dot" aria-hidden="true"></span><span>${h(E.OBLIGATION_TYPES[o.type])}${o.type === 'F941' || o.type === 'RT6' ? '' : ` ${h(o.period)}`}</span><span class="v">${dueTag(o.dueDate, o.status === 'done', o.completedAt)}</span>${o.note ? `<span class="why">${h(o.note)}</span>` : ''}</li>`;
-  return `<section class="card"><h2>${y} filings</h2>
-${[1, 2, 3, 4].map((n) => `<h3 class="small muted" style="margin-top:10px">Quarter ${n}</h3><ul class="plain">${q(n).map(row).join('')}</ul>`).join('')}
-<h3 class="small muted" style="margin-top:10px">Year end</h3><ul class="plain">${annual.map(row).join('')}</ul>
-<p class="muted small">Mark each one done with proof on Deadlines &amp; proof. Numbers for each form are on the Forms tab.</p>
+  if (!yearsFor(c).length) return '';
+  const t = todayISO();
+  const types = ['FED_DEPOSIT', 'F941', 'RT6', 'FUTA_DEPOSIT', 'F940', 'W2W3'];
+  const obs = obligationsFor(c).filter((o) => types.includes(o.type) && !(o.type === 'FED_DEPOSIT' && /Q/.test(String(o.period))) && (o.status !== 'done' || o.completedAt >= E.addDays(t, -45)))
+    .sort((a, b) => a.dueDate.localeCompare(b.dueDate) || types.indexOf(a.type) - types.indexOf(b.type));
+  const shown = obs.filter((o) => o.status === 'done' || o.dueDate <= E.addDays(t, 410));
+  const row = (o) => `<li class="chk ${o.status === 'done' ? 'ok' : o.dueDate < t ? 'bad' : 'na'}"><span class="dot" aria-hidden="true"></span><span>${h(scheduleLabel(o))}${/ADP/.test(o.note || '') ? ' <span class="muted small">(ADP files)</span>' : ''}</span><span class="v">${dueTag(o.dueDate, o.status === 'done', o.completedAt)}</span></li>`;
+  return `<section class="card"><h2>Payroll schedule</h2>
+${shown.length ? `<ul class="plain">${shown.map(row).join('')}</ul>` : '<p class="muted">Nothing scheduled yet. Set the pay schedule in Settings.</p>'}
+<p class="muted small">In date order, next due first. Mark items done on Deadlines &amp; proof.</p>
 </section>`;
 }
 
 function setupTab(c) {
   const sc = onTimeScore(c);
-  return `<section class="card"><h2>Setup checklist</h2>
-<ol class="steps">${setupFor(c).map((s, i) => { const done = s.status === 'done'; return `<li class="step ${done ? 'done' : 'open'}">
+  const steps = setupFor(c);
+  const allDone = steps.every((x) => x.status === 'done' || x.status === 'not_needed');
+  return `<details class="card setup"${allDone ? '' : ' open'}><summary><h2 style="display:inline">Setup checklist</h2> <span class="muted small">${allDone ? 'All done ✓' : `${steps.filter((x) => x.status !== 'done' && x.status !== 'not_needed').length} of ${steps.length} left`}</span></summary>
+<ol class="steps">${steps.map((s, i) => { const done = s.status === 'done'; return `<li class="step ${done ? 'done' : 'open'}">
   <span><span class="num">${i + 1}.</span> ${h(s.label)}</span>
   <form data-act="toggleStep" data-step="${h(s.step)}"><button class="tog${done ? ' on' : ''}" aria-pressed="${done}">${done ? 'Done' : 'Open'}</button></form>
-</li>`; }).join('')}</ol></section>
+</li>`; }).join('')}</ol></details>
 ${filingsChecklist(c)}
 <section class="card"><h2>On-time record</h2>${sc ? `<p class="big">${sc.onTime} of ${sc.total} filings and payments done on or before the due date.</p>` : '<p class="muted">Nothing completed yet.</p>'}</section>`;
 }
