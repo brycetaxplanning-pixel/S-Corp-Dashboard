@@ -1,8 +1,8 @@
 // Payroll dashboard for single-member S-corp clients.
 // Data lives in this page's private database (db); proof files in its asset store.
 // All tax math comes from ./engine (same code as the tested server version).
-import * as E from './engine/index.js?v=1798239668';
-import * as store from './store.js?v=1798239668';
+import * as E from './engine/index.js?v=1798240042';
+import * as store from './store.js?v=1798240042';
 
 {
 const app = document.getElementById('app');
@@ -281,22 +281,8 @@ function firmCard() {
 
 function homeView() {
   const cs = clients().sort((a, b) => a.name.localeCompare(b.name));
-  const active = cs.filter((c) => c.status === 'active');
-  const t = todayISO();
-  const obs = allObligations().filter((o) => o.status !== 'done');
-  const overdue = obs.filter((o) => o.dueDate < t).length;
-  const week = obs.filter((o) => o.dueDate >= t && o.dueDate <= E.addDays(t, 7)).length;
-  const upcoming = obs.filter((o) => o.dueDate <= E.addDays(t, 30) && (o.type !== 'MONTH_CLOSE' || o.dueDate <= E.addDays(t, 10)));
   return `${flashHtml()}
-<div class="figs">
-  <div class="fig ${overdue ? 'hot' : ''}"><span class="muted small">Overdue</span><b>${overdue}</b></div>
-  <div class="fig"><span class="muted small">Due in 7 days</span><b>${week}</b></div>
-</div>
-${cs.length ? `<div class="grid">${cs.map(tile).join('')}</div>` : '<p class="empty">No clients on this phone yet. Open “Backup and restore” below and load your client list file, or add a client.</p>'}
-<h2>Next 30 days</h2>
-${upcoming.length ? `<ul class="obs">${upcoming.map((o) => obRow(o, true)).join('')}</ul>` : '<p class="muted">Nothing due in the next 30 days.</p>'}
-<p><a href="#deadlines">All deadlines</a> · ${active.length} active clients</p>
-${firmCard()}
+${cs.length ? `<div class="grid" style="margin-top:16px">${cs.map(tile).join('')}</div>` : '<p class="empty">No clients on this phone yet.</p>'}
 <details class="card"><summary>Backup and restore</summary>
 <p class="small">Everything saves on this phone. Always open the page from the home-screen icon, and download a backup now and then (save it to Dropbox).</p>
 <div class="row"><button data-backup="1">Download backup</button></div>
@@ -980,7 +966,6 @@ function settingsTab(c) {
 
 function route() {
   const hash = location.hash.replace(/^#/, '');
-  if (hash === 'deadlines') return { view: 'deadlines' };
   if (hash.startsWith('c-')) return { view: 'client', slug: hash.slice(2) };
   return { view: 'home' };
 }
