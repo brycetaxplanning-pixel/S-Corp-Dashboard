@@ -1,8 +1,8 @@
 // Payroll dashboard for single-member S-corp clients.
 // Data lives in this page's private database (db); proof files in its asset store.
 // All tax math comes from ./engine (same code as the tested server version).
-import * as E from './engine/index.js?v=1798239588';
-import * as store from './store.js?v=1798239588';
+import * as E from './engine/index.js?v=1798239668';
+import * as store from './store.js?v=1798239668';
 
 {
 const app = document.getElementById('app');
@@ -160,12 +160,12 @@ function obligationsFor(c) {
       const st = S.data.obligations[o.key];
       if (!st) return { ...o, status: 'not_started', proof: [] };
       const frozen = st.status === 'done' ? { dueDate: st.dueDate || o.dueDate, amount: st.amount ?? o.amount } : {};
-      return { ...o, ...frozen, status: st.status || 'not_started', completedAt: st.completedAt, confirmation: st.confirmation, paidAmount: st.paidAmount, proof: st.proof || [] };
+      return { ...o, ...frozen, status: st.status || 'not_started', completedAt: st.completedAt, confirmation: st.confirmation, paidAmount: st.paidAmount, proof: st.proof || [], acceptedAt: st.acceptedAt || null, acceptProof: st.acceptProof || [] };
     });
     // keep history for items that no longer generate (e.g. a deposit schedule changed) but were worked on
     for (const [k, st] of Object.entries(S.data.obligations)) {
       if (st.client === c.slug && !keys.has(k) && st.status && st.status !== 'not_started') {
-        out.push({ key: k, clientSlug: c.slug, type: st.type, period: st.period, dueDate: st.dueDate, title: st.title, amount: st.amount, note: '', status: st.status, completedAt: st.completedAt, confirmation: st.confirmation, proof: st.proof || [] });
+        out.push({ key: k, clientSlug: c.slug, type: st.type, period: st.period, dueDate: st.dueDate, title: st.title, amount: st.amount, note: '', status: st.status, completedAt: st.completedAt, confirmation: st.confirmation, proof: st.proof || [], acceptedAt: st.acceptedAt || null, acceptProof: st.acceptProof || [] });
       }
     }
     return out.map((o) => ({ ...o, clientName: c.name, health: obHealth(o) })).sort((a, b) => a.dueDate.localeCompare(b.dueDate) || a.type.localeCompare(b.type));
@@ -372,7 +372,22 @@ function filingsChecklist(c) {
   const obs = obligationsFor(c).filter((o) => types.includes(o.type) && !(o.type === 'FED_DEPOSIT' && /Q/.test(String(o.period))) && (o.status !== 'done' || o.completedAt >= E.addDays(t, -45)))
     .sort((a, b) => a.dueDate.localeCompare(b.dueDate) || types.indexOf(a.type) - types.indexOf(b.type));
   const shown = obs.filter((o) => o.status === 'done' || o.dueDate <= E.addDays(t, 410));
-  const row = (o) => `<li class="chk ${o.status === 'done' ? 'ok' : o.dueDate < t ? 'bad' : 'na'}"><span class="dot" aria-hidden="true"></span><span>${h(scheduleLabel(o))}${/ADP/.test(o.note || '') ? ' <span class="muted small">(ADP files)</span>' : ''}</span><span class="v">${dueTag(o.dueDate, o.status === 'done', o.completedAt)}</span></li>`;
+  const files = (list) => (list || []).map((f) => `<a href="#" data-file="${h(f.id)}">View</a>`).join(' ');
+  const attach = (act, label, key) => `<form data-act="${act}" data-k="${h(key)}" class="inline"><label class="tog att">${label}<input type="file" accept="image/*,.pdf" data-autofile hidden></label></form>`;
+  const row = (o) => {
+    const sub = o.status === 'done', acc = !!o.acceptedAt;
+    const late = sub && o.completedAt > o.dueDate;
+    const follow = sub && !acc && o.completedAt <= E.addDays(t, -14);
+    const cls = acc ? 'ok' : follow || (!sub && o.dueDate < t) ? 'bad' : sub ? 'wait' : 'na';
+    let state;
+    if (!sub) state = attach('submitted', 'Submitted? Attach proof', o.key);
+    else {
+      state = `<span class="st ${late ? 'late' : 'good'}">Submitted ${h(fmtDate(o.completedAt))} · ${late ? 'Late' : 'On time'}</span> ${files(o.proof)}`;
+      state += acc ? `<br><span class="st good">Accepted ${h(fmtDate(o.acceptedAt))} ✓</span> ${files(o.acceptProof)}`
+        : `<br><span class="st ${follow ? 'late' : 'wait'}">${follow ? 'Follow up: no acceptance yet' : 'Waiting for acceptance'}</span> ${attach('accepted', 'Accepted? Attach proof', o.key)}`;
+    }
+    return `<li class="chk sched ${cls}"><span class="dot" aria-hidden="true"></span><span>${h(scheduleLabel(o))}${/ADP/.test(o.note || '') ? ' <span class="muted small">(ADP files)</span>' : ''}</span><span class="v">${dueTag(o.dueDate, false)}</span><span class="why">${state}</span></li>`;
+  };
   return `<section class="card"><h2>Payroll schedule</h2>
 ${shown.length ? `<ul class="plain">${shown.map(row).join('')}</ul>` : '<p class="muted">Nothing scheduled yet. Set the pay schedule in Settings.</p>'}
 </section>`;
@@ -1075,6 +1090,23 @@ const ACT = {
     const prev = S.data.obligations[o.key] || {};
     await S.db.doc(`obligations/${o.key}`).set({ client: o.clientSlug, type: o.type, period: o.period, dueDate: o.dueDate, title: o.title, amount: o.amount ?? null, proof: prev.proof || [], confirmation: prev.confirmation || null, status: fd.status === 'in_progress' ? 'in_progress' : 'not_started', completedAt: null });
   },
+  async submitted(fd, files, ds) {
+    const o = findOb(ds.k);
+    if (!o) throw new Error('Item not found.');
+    if (!files.length) throw new Error('Attach the screenshot or confirmation email.');
+    const prev = S.data.obligations[o.key] || {};
+    const date = todayISO();
+    await S.db.doc(`obligations/${o.key}`).set({ ...prev, client: o.clientSlug, type: o.type, period: o.period, dueDate: o.dueDate, title: o.title, amount: o.amount ?? null, status: 'done', completedAt: date, proof: [...(prev.proof || []), ...(await uploadProofs(files))], markedAt: new Date().toISOString() });
+    flash(date <= o.dueDate ? 'Submitted on time. Next: attach the acceptance when it comes in.' : 'Submitted, but after the due date, so it shows as late.');
+  },
+  async accepted(fd, files, ds) {
+    const o = findOb(ds.k);
+    if (!o) throw new Error('Item not found.');
+    if (!files.length) throw new Error('Attach the acceptance screenshot or email.');
+    const prev = S.data.obligations[o.key] || {};
+    await S.db.doc(`obligations/${o.key}`).set({ ...prev, acceptedAt: todayISO(), acceptProof: [...(prev.acceptProof || []), ...(await uploadProofs(files))] });
+    flash('Acceptance saved.');
+  },
   async toggleStep(fd, files, ds) {
     const c = client(curSlug());
     const prev = c.setup?.[ds.step] || {};
@@ -1228,6 +1260,7 @@ app.addEventListener('click', async (e) => {
 app.addEventListener('change', (e) => {
   const el = e.target;
   if (el.matches('select[data-autosave]')) el.form.requestSubmit();
+  if (el.matches('input[data-autofile]') && el.files.length) el.form.requestSubmit();
   if (el.matches('select[data-checkmonth]')) { S.checkMonth = el.value; render(true); return; }
   if (el.matches('select[data-filter]')) { S.filter[el.dataset.filter] = el.value; render(true); }
 });
