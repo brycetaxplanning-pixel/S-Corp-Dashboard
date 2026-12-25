@@ -1,8 +1,8 @@
 // Payroll dashboard for single-member S-corp clients.
 // Data lives in this page's private database (db); proof files in its asset store.
 // All tax math comes from ./engine (same code as the tested server version).
-import * as E from './engine/index.js?v=1798174520';
-import * as store from './store.js?v=1798174520';
+import * as E from './engine/index.js?v=1798238948';
+import * as store from './store.js?v=1798238948';
 
 {
 const app = document.getElementById('app');
@@ -37,7 +37,7 @@ const STEPS = [
   { step: 'efile_service', label: 'Added to e-file service', hint: 'Screenshot of the business in your e-file account' },
   { step: 'statement_link', label: 'Bank statement link sent', hint: 'Screenshot of the message or the Dropbox file request link' },
 ];
-const TABS = [['setup', 'Checklist'], ['summary', 'Year summary'], ['calc', 'Calculator'], ['check', 'Monthly check'], ['payroll', 'Run payroll'], ['deadlines', 'Deadlines & proof'], ['books', 'Books'], ['estimates', 'Estimated tax'], ['forms', 'Forms'], ['settings', 'Settings']];
+const TABS = [['setup', 'Checklist'], ['schedule', 'Payroll schedule'], ['summary', 'Financials'], ['calc', 'Calculator']];
 const HUES = ['--s1', '--s2', '--s3', '--s4', '--s5', '--s6', '--s7', '--s8'];
 const hueOf = (slug) => `var(${HUES[[...slug].reduce((a, ch) => (a * 31 + ch.charCodeAt(0)) >>> 0, 7) % HUES.length]})`;
 const initials = (name) => name.split(/\s+/).filter(Boolean).map((w) => w[0]).slice(0, 2).join('').toUpperCase();
@@ -51,7 +51,7 @@ const S = {
   tab: 'setup', year: null, preview: null, txMonth: null, show: 'open', filter: { client: '', type: '', status: 'open' },
   flash: null, pending: false, busy: false, stub: null,
 };
-try { S.tab = localStorage.getItem('payroll.tab2') || 'setup'; } catch { /* storage may be blocked */ }
+try { S.tab = localStorage.getItem('payroll.tab2') || 'setup'; if (!TABS.some((x) => x[0] === S.tab)) S.tab = 'setup'; } catch { /* storage may be blocked */ }
 
 // ---------------- derived data (memoized per render) ----------------
 let M = new Map();
@@ -338,16 +338,11 @@ function clientView(slug) {
   const ty = Number(todayISO().slice(0, 4));
   const year = S.year && (years.includes(S.year) || S.tab === 'books') ? S.year : (years.includes(ty) ? ty : years[0] || ty);
   let body = '';
-  if (S.tab === 'setup') body = setupTab(c);
+  if (!TABS.some((x) => x[0] === S.tab)) S.tab = 'setup';
+  if (S.tab === 'schedule') body = filingsChecklist(c) || '<section class="card"><h2>Payroll schedule</h2><p class="muted">Nothing scheduled yet.</p></section>';
   else if (S.tab === 'summary') body = summaryView(buildSummary(c, summaryYear(c)), false);
   else if (S.tab === 'calc') body = calcTab(c, year, years);
-  else if (S.tab === 'check') body = checkTab(c);
-  else if (S.tab === 'payroll') body = payrollTab(c, year, years);
-  else if (S.tab === 'deadlines') body = deadlinesTab(c);
-  else if (S.tab === 'books') body = booksTab(c, year, years.length ? years : [ty]);
-  else if (S.tab === 'estimates') body = estimatesTab(c, year, years);
-  else if (S.tab === 'forms') body = formsTab(c, year, years.length ? years : [ty]);
-  else body = settingsTab(c);
+  else body = setupTab(c);
   return `${flashHtml()}
 <a class="back" href="#">‹ All clients</a>
 <div class="hero" style="--mod:${hueOf(c.slug)}"><div class="chead"><div><h1>${h(c.name)}</h1><div class="muted">${h(c.entity || '')}${c.einLast4 ? ` · EIN ending ${h(c.einLast4)}` : ''}</div></div>${pill(hl.color, c.status === 'prospect' ? 'Prospect' : COLOR[hl.color])}</div></div>
@@ -380,21 +375,15 @@ function filingsChecklist(c) {
   const row = (o) => `<li class="chk ${o.status === 'done' ? 'ok' : o.dueDate < t ? 'bad' : 'na'}"><span class="dot" aria-hidden="true"></span><span>${h(scheduleLabel(o))}${/ADP/.test(o.note || '') ? ' <span class="muted small">(ADP files)</span>' : ''}</span><span class="v">${dueTag(o.dueDate, o.status === 'done', o.completedAt)}</span></li>`;
   return `<section class="card"><h2>Payroll schedule</h2>
 ${shown.length ? `<ul class="plain">${shown.map(row).join('')}</ul>` : '<p class="muted">Nothing scheduled yet. Set the pay schedule in Settings.</p>'}
-<p class="muted small">In date order, next due first. Mark items done on Deadlines &amp; proof.</p>
 </section>`;
 }
 
 function setupTab(c) {
-  const sc = onTimeScore(c);
-  const steps = setupFor(c);
-  const allDone = steps.every((x) => x.status === 'done' || x.status === 'not_needed');
-  return `<details class="card setup"${allDone ? '' : ' open'}><summary><h2 style="display:inline">Setup checklist</h2> <span class="muted small">${allDone ? 'All done ✓' : `${steps.filter((x) => x.status !== 'done' && x.status !== 'not_needed').length} of ${steps.length} left`}</span></summary>
-<ol class="steps">${steps.map((s, i) => { const done = s.status === 'done'; return `<li class="step ${done ? 'done' : 'open'}">
+  return `<section class="card"><h2>Setup checklist</h2>
+<ol class="steps">${setupFor(c).map((s, i) => { const done = s.status === 'done'; return `<li class="step ${done ? 'done' : 'open'}">
   <span><span class="num">${i + 1}.</span> ${h(s.label)}</span>
   <form data-act="toggleStep" data-step="${h(s.step)}"><button class="tog${done ? ' on' : ''}" aria-pressed="${done}">${done ? 'Done' : 'Open'}</button></form>
-</li>`; }).join('')}</ol></details>
-${filingsChecklist(c)}
-<section class="card"><h2>On-time record</h2>${sc ? `<p class="big">${sc.onTime} of ${sc.total} filings and payments done on or before the due date.</p>` : '<p class="muted">Nothing completed yet.</p>'}</section>`;
+</li>`; }).join('')}</ol></section>`;
 }
 
 function paycheckTable(p, c, withSave) {
@@ -1028,7 +1017,7 @@ const ACT = {
     if (S.data.clients[slug]) throw new Error('A client with that name already exists.');
     await S.db.doc(`clients/${slug}`).set({ name: fd.name.trim(), entity: fd.entity || null, status: fd.status || 'active', startDate: fd.startDate || null, payFrequency: fd.payFrequency || null, dropboxPath: fd.dropboxPath || null, wagePct: 0.4, rt6Rate: 0.027, adp2026: false, setup: {}, est: {} });
     flash(`${fd.name} added. Fill in the Settings tab next.`);
-    S.keepFlash = true; S.tab = 'settings';
+    S.keepFlash = true; S.tab = 'setup';
     location.hash = `c-${slug}`;
   },
   async settings(fd) {
