@@ -124,11 +124,26 @@ td.neg{color:var(--red);font-weight:600}td.pos{color:var(--ok)}
 @media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
 ol.steps{list-style:none;padding:0;margin:0}ol.steps .step{align-items:center}.tog{min-width:76px;padding:8px 12px;border-radius:999px;border:1px solid var(--line2);background:transparent;color:var(--red);font-weight:700}.tog.on{background:var(--ok);border-color:var(--ok);color:#06140e}.num{color:var(--muted);font-variant-numeric:tabular-nums;margin-right:2px}
 .tracker{display:grid;gap:16px}@media(min-width:720px){.tracker{grid-template-columns:1fr 1fr}}.bar2{height:10px;border-radius:99px;background:var(--line);overflow:hidden;margin:8px 0 4px}.bar2 i{display:block;height:100%;background:var(--ok);border-radius:99px}
+
+.asof{color:var(--muted);font-size:13px;margin:14px 2px 6px;text-transform:uppercase;letter-spacing:.06em;font-weight:600}
+.hcards{display:grid;gap:10px;margin:10px 0}.hcards.three{grid-template-columns:1fr}@media(min-width:620px){.hcards.three{grid-template-columns:repeat(3,1fr)}}
+.hc{border-radius:18px;padding:14px 16px;background:var(--card);border:1px solid var(--line);border-top:4px solid var(--line2)}
+.hc span{display:block;font-size:13px;font-weight:600;color:var(--muted)}.hc b{display:block;font-size:30px;font-weight:800;line-height:1.15;font-variant-numeric:tabular-nums;margin:2px 0}.hc small{display:block;color:var(--muted);font-size:12.5px}
+.hcards.big .hc b{font-size:36px}
+.hc.in{border-top-color:var(--ok)}.hc.in b{color:var(--ok)}.hc.out{border-top-color:#ff8a5c}.hc.out b{color:#ff8a5c}.hc.tax{border-top-color:var(--amb)}.hc.tax b{color:var(--amb)}.hc.ok{border-top-color:var(--acc)}.hc.ok b{color:#7fb6ff}.hc.pay{border-top-color:var(--s6)}
+.callout{border-radius:16px;padding:12px 16px;background:var(--amb-bg);border:1px solid var(--amb);margin:6px 0 12px}.callout span{display:block;font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.05em;color:var(--amb)}.callout b{font-size:18px}
+.taxrows{display:grid}.taxrow{display:grid;grid-template-columns:minmax(0,1.6fr) repeat(3,minmax(0,1fr));gap:8px;align-items:center;padding:10px 0;border-bottom:1px solid var(--line);font-variant-numeric:tabular-nums;text-align:right;font-size:14px}
+.taxrow>span:first-child{text-align:left}.taxrow b{display:block;font-size:14.5px}.taxrow small{display:block;color:var(--muted);font-size:12px;font-weight:400}
+.taxrow.head{font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.05em;color:var(--muted);padding-top:0}.taxrow .paid{color:var(--ok);font-weight:700}.taxrow .left{color:var(--amb);font-weight:700}.taxrow.total{border-bottom:0;font-size:16px}.taxrow.total b{font-size:16px}
+@media(max-width:619px){.taxrow{grid-template-columns:repeat(3,minmax(0,1fr));row-gap:4px}.taxrow>span:first-child{grid-column:1/-1}.taxrow.head>span:first-child{display:none}.taxrow.total>span:first-child{grid-column:1/-1}}
+.mpicks{display:flex;gap:6px;overflow-x:auto;padding-bottom:6px;margin-bottom:6px}.mpicks button{flex:none;border-radius:999px;padding:7px 14px;background:transparent;border:1px solid var(--line2);color:var(--ink);font-weight:600}.mpicks button[aria-current]{background:var(--acc);border-color:var(--acc);color:#fff}
+.hbar{display:grid;grid-template-columns:1fr auto;gap:2px 10px;margin:8px 0}.hbar .bar2{grid-column:1/-1;margin:0}.bar2.warm i{background:#ff8a5c}
+.bar2{height:10px;border-radius:99px;background:var(--line);overflow:hidden;margin:8px 0 4px}.bar2 i{display:block;height:100%;background:var(--acc);border-radius:99px}
 </style>
 </head>
 <body>
 <header class="top"><div class="bar"><a class="brand" href="#"><i></i>Payroll</a><nav id="nav"><a href="#">Clients</a><a href="#deadlines">All deadlines</a></nav></div></header>
 <main id="app"><p class="empty">Loading your clients…</p></main>
-<script type="module" src="app.js?v=1798142818"></script>
+<script type="module" src="app.js?v=1798174520"></script>
 </body>
 </html>
