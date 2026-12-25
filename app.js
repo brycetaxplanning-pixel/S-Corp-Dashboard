@@ -1,8 +1,8 @@
 // Payroll dashboard for single-member S-corp clients.
 // Data lives in this page's private database (db); proof files in its asset store.
 // All tax math comes from ./engine (same code as the tested server version).
-import * as E from './engine/index.js?v=1798240839';
-import * as store from './store.js?v=1798240839';
+import * as E from './engine/index.js?v=1798241439';
+import * as store from './store.js?v=1798241439';
 
 {
 const app = document.getElementById('app');
@@ -360,20 +360,19 @@ function filingsChecklist(c) {
     .sort((a, b) => a.dueDate.localeCompare(b.dueDate) || types.indexOf(a.type) - types.indexOf(b.type));
   const shown = obs.filter((o) => o.status === 'done' || o.dueDate <= E.addDays(t, 410));
   const files = (list) => (list || []).map((f) => `<a href="#" data-file="${h(f.id)}">View</a>`).join(' ');
-  const attach = (act, label, key) => `<form data-act="${act}" data-k="${h(key)}" class="inline"><label class="tog att">${label}<input type="file" accept="image/*,.pdf" data-autofile hidden></label></form>`;
   const row = (o) => {
     const sub = o.status === 'done', acc = !!o.acceptedAt;
     const late = sub && o.completedAt > o.dueDate;
     const follow = sub && !acc && o.completedAt <= E.addDays(t, -14);
     const cls = acc ? 'ok' : follow || (!sub && o.dueDate < t) ? 'bad' : sub ? 'wait' : 'na';
     let state;
-    if (!sub) state = attach('submitted', 'Submitted? Attach proof', o.key);
+    if (!sub) state = '';
     else {
       state = `<span class="st ${late ? 'late' : 'good'}">Submitted ${h(fmtDate(o.completedAt))} · ${late ? 'Late' : 'On time'}</span> ${files(o.proof)}`;
       state += acc ? `<br><span class="st good">Accepted ${h(fmtDate(o.acceptedAt))} ✓</span> ${files(o.acceptProof)}`
-        : `<br><span class="st ${follow ? 'late' : 'wait'}">${follow ? 'Follow up: no acceptance yet' : 'Waiting for acceptance'}</span> ${attach('accepted', 'Accepted? Attach proof', o.key)}`;
+        : `<br><span class="st ${follow ? 'late' : 'wait'}">${follow ? 'Follow up: no acceptance yet' : 'Waiting for acceptance'}</span>`;
     }
-    return `<li class="chk sched ${cls}"><span class="dot" aria-hidden="true"></span><span>${h(scheduleLabel(o))}${/ADP/.test(o.note || '') ? ' <span class="muted small">(ADP files)</span>' : ''}</span><span class="v">${dueTag(o.dueDate, false)}</span><span class="why">${state}</span></li>`;
+    return `<li class="chk sched ${cls}"><span class="dot" aria-hidden="true"></span><span>${h(scheduleLabel(o))}${/ADP/.test(o.note || '') ? ' <span class="muted small">(ADP files)</span>' : ''}</span><span class="v">${dueTag(o.dueDate, false)}</span>${state ? `<span class="why">${state}</span>` : ''}</li>`;
   };
   return `<section class="card"><h2>Payroll schedule</h2>
 ${shown.length ? `<ul class="plain">${shown.map(row).join('')}</ul>` : '<p class="muted">Nothing scheduled yet. Set the pay schedule in Settings.</p>'}
@@ -835,20 +834,15 @@ function buildSummary(c, year) {
     ['Federal unemployment (FUTA)', 'Paid by the company on the first $7,000 of wages.', yearRuns ? S2(yearRuns, 'futa') : null, S2(runs, 'futa')],
     ['Florida reemployment tax (RT-6)', "Florida's S-corp payroll tax, on the first $7,000 of wages.", yearRuns ? S2(yearRuns, 'rt6') : null, S2(runs, 'rt6')],
   ];
-  const nowM = t.slice(0, 4) > String(year) ? 12 : t.slice(0, 4) < String(year) ? 0 : Number(t.slice(5, 7));
+  const nowM = t.slice(0, 4) > String(year) ? 12 : t.slice(0, 4) < String(year) ? 0 : Number(t.slice(5, 7)) - 1; // finished months only
   const months = [];
   for (let i = 1; i <= Math.max(1, nowM); i++) {
     const ym = `${year}-${pad(i)}`;
-    const mt = tx.filter((x) => x.month === ym);
-    const pl = E.profitAndLoss(mt);
-    const mr = runs.filter((r) => r.payDate.startsWith(ym));
-    const mcats = Object.entries(pl.byCategory).filter(([k]) => KINDS[k] === 'expense').map(([k, v]) => [CATNAME[k] || k, r2(-v)]).filter((x) => x[1] > 0).sort((a, b) => b[1] - a[1]).slice(0, 5);
-    months.push({ m: i, inc: pl.income, exp: pl.expense, prof: pl.net, dist: r2(-mt.filter((x) => x.category === 'distribution').reduce((a, x) => a + x.amount, 0)),
-      gross: S2(mr, 'gross'), net: S2(mr, 'net'), fit: S2(mr, 'fit'), ss: r2(S2(mr, 'ssEe') + S2(mr, 'ssEr')), med: r2(S2(mr, 'medEe') + S2(mr, 'medEr') + S2(mr, 'addlMed')), est: sum(estPays.filter((p) => String(p.date).startsWith(ym)), 'amount'),
-      closed: !!S.data.months[`${c.slug}:${ym}`]?.closed, cats: mcats });
+    const pl = E.profitAndLoss(tx.filter((x) => x.month === ym));
+    months.push([i, pl.income, pl.expense, pl.net]);
   }
   return {
-    v: 2, name: c.name, entity: c.entity || '', year, asOf: t,
+    v: 3, name: c.name, entity: c.entity || '', year, asOf: t,
     income: est ? { total: r2(est.wages + Math.max(0, est.k1)), wages: est.wages, k1: est.k1, profit: plan?.projectedProfit ?? null } : null,
     earned: { wages: S2(runs, 'gross'), dist: r2(-tx.filter((x) => x.category === 'distribution').reduce((a, x) => a + x.amount, 0)), net: S2(runs, 'net'), checks: runs.length },
     taxes, est: est ? { left: r2(Math.max(0, est.projectedTax - est.withholding - est.totalPaid)), next: est.nextDue ? [est.nextDue.dueDate, est.recommendedNext] : null } : null,
@@ -857,38 +851,27 @@ function buildSummary(c, year) {
   };
 }
 const bar = (a, b, cls = '') => { const p = b > 0 ? Math.max(0, Math.min(100, (a / b) * 100)) : 0; return `<div class="bar2 ${cls}" role="img" aria-label="${Math.round(p)}% done"><i style="width:${p.toFixed(1)}%"></i></div>`; };
-function monthPanel(x, year, open) {
+function booksPanels(s) {
   const m = (v) => money0(Number(v) || 0);
-  const max = Math.max(1, ...x.cats.map((cc) => cc[1]));
-  return `<div class="mpanel" data-mp="${x.m}"${open ? '' : ' hidden'}>
-<div class="hcards three">
-  <div class="hc in"><span>Money in</span><b>${m(x.inc)}</b><small>Business income</small></div>
-  <div class="hc out"><span>Money out</span><b>${m(x.exp)}</b><small>Business expenses</small></div>
-  <div class="hc ${x.prof >= 0 ? 'in' : 'out'}"><span>Profit</span><b>${m(x.prof)}</b><small>Money in minus money out</small></div>
-</div>
-<div class="hcards three">
-  <div class="hc pay"><span>Your paycheck</span><b>${m(x.gross)}</b><small>Before taxes</small></div>
-  <div class="hc pay"><span>You took home</span><b>${m(x.net)}</b><small>Landed in your bank</small></div>
-  <div class="hc tax"><span>Taxes paid</span><b>${m(Number(x.fit) + Number(x.ss) + Number(x.med) + Number(x.est))}</b><small>All federal, this month</small></div>
-</div>
-<table class="kv"><tbody>
-<tr><th>Federal income tax withheld</th><td>${m(x.fit)}</td></tr>
-<tr><th>Social Security &amp; Medicare</th><td>${m(Number(x.ss) + Number(x.med))}</td></tr>
-${Number(x.est) ? `<tr><th>Estimated tax payment</th><td>${m(x.est)}</td></tr>` : ''}
-${Number(x.dist) ? `<tr><th>Distributions you took</th><td>${m(x.dist)}</td></tr>` : ''}
-</tbody></table>
-${x.cats.length ? `<h3 class="small muted" style="margin-top:14px">Where the money went</h3>${x.cats.map((cc) => `<div class="hbar"><span>${h(cc[0])}</span><b>${m(cc[1])}</b>${bar(cc[1], max, 'warm')}</div>`).join('')}` : ''}
-<p class="muted small">${x.closed ? 'Books for this month are final.' : (Number(x.inc) || Number(x.exp)) ? "Books for this month aren't final yet." : 'No bank statement entered for this month yet.'}</p>
-</div>`;
+  const ms = s.months || [];
+  const tot = (rows) => rows.reduce((a, x) => [a[0] + Number(x[1]), a[1] + Number(x[2]), a[2] + Number(x[3])], [0, 0, 0]);
+  const cards = (v) => `<div class="hcards three"><div class="hc in"><span>Income</span><b>${m(v[0])}</b></div><div class="hc out"><span>Expenses</span><b>${m(v[1])}</b></div><div class="hc ${v[2] >= 0 ? 'in' : 'out'}"><span>Profit</span><b>${m(v[2])}</b></div></div>`;
+  const quarters = [1, 2, 3, 4].filter((q) => ms.some((x) => Math.ceil(x[0] / 3) === q));
+  const groups = {
+    month: ms.map((x) => [`m${x[0]}`, MON[x[0] - 1], [x[1], x[2], x[3]]]),
+    quarter: quarters.map((q) => [`q${q}`, `Q${q}`, tot(ms.filter((x) => Math.ceil(x[0] / 3) === q))]),
+    year: [[`y`, String(s.year), tot(ms)]],
+  };
+  const mode = 'month';
+  return `<div class="modes">${[['month', 'Month'], ['quarter', 'Quarter'], ['year', 'Year']].map(([k, l]) => `<button data-pmode="${k}"${k === mode ? ' aria-current="true"' : ''}>${l}</button>`).join('')}</div>
+${Object.entries(groups).map(([k, list]) => `<div class="mpicks" data-for="${k}"${k === mode ? '' : ' hidden'}>${list.length > 1 ? list.map((x, i) => `<button data-mpick="${x[0]}"${i === list.length - 1 ? ' aria-current="true"' : ''}>${h(x[1])}</button>`).join('') : ''}</div>
+${list.map((x, i) => `<div class="mpanel" data-mp="${x[0]}" data-g="${k}"${k === mode && i === list.length - 1 ? '' : ' hidden'}>${cards(x[2])}</div>`).join('')}`).join('')}`;
 }
 function summaryView(s, shared) {
   const m = (v) => money0(Number(v) || 0);
   const taxes = s.taxes || [];
   const projTax = taxes.every((x) => x[2] != null) ? taxes.reduce((a, x) => a + Number(x[2]), 0) : null;
   const paidTax = taxes.reduce((a, x) => a + Number(x[3] || 0), 0);
-  const setupLeft = (s.setup || []).filter((x) => !x[1]).length;
-  const months = s.months || [];
-  const cur = months.length ? months[months.length - 1].m : 1;
   return `<p class="asof">${h(s.year)} · as of ${h(fmtDate(s.asOf))}</p>
 <div class="hcards three big">
   <div class="hc in"><span>Projected income this year</span><b>${s.income ? m(s.income.total) : '—'}</b><small>${s.income ? `Wages ${m(s.income.wages)} + business profit ${m(Math.max(0, s.income.k1))}` : 'Set the pay schedule to see this'}</small></div>
@@ -904,30 +887,9 @@ ${taxes.map((x) => `<div class="taxrow"><span><b>${h(x[0])}</b><small>${h(x[1])}
 </div>
 <p class="muted small">Federal income tax "paid" includes what's withheld from your paychecks plus any estimated payments.</p>
 </section>
-<section class="card"><h2>Month by month</h2>
-<div class="mpicks" role="tablist">${months.map((x) => `<button data-mpick="${x.m}"${x.m === cur ? ' aria-current="true"' : ''}>${MON[x.m - 1]}</button>`).join('')}</div>
-${months.map((x) => monthPanel(x, s.year, x.m === cur)).join('')}
+<section class="card"><h2>Books</h2>
+${booksPanels(s)}
 </section>
-<section class="card"><h2>Your year so far</h2>
-<div class="hcards three">
-  <div class="hc pay"><span>Paid to you as wages</span><b>${m(s.earned.wages)}</b><small>${h(s.earned.checks)} paycheck${s.earned.checks === 1 ? '' : 's'}</small></div>
-  <div class="hc pay"><span>Took home</span><b>${m(s.earned.net)}</b><small>After taxes</small></div>
-  <div class="hc pay"><span>Distributions</span><b>${m(s.earned.dist)}</b><small>Profit you took out</small></div>
-</div>
-<div class="hcards three">
-  <div class="hc in"><span>Business income</span><b>${m(s.books.income)}</b></div>
-  <div class="hc out"><span>Business expenses</span><b>${m(s.books.expense)}</b></div>
-  <div class="hc ${Number(s.books.net) >= 0 ? 'in' : 'out'}"><span>Profit</span><b>${m(s.books.net)}</b></div>
-</div>
-</section>
-<section class="card"><h2>What's coming up</h2>
-${(s.sched || []).length ? `<ul class="plain">${s.sched.map((x) => `<li class="chk ${x[2] ? 'ok' : x[1] < todayISO() ? 'bad' : 'na'}"><span class="dot" aria-hidden="true"></span><span>${h(x[0])}</span><span class="v">${dueTag(String(x[1]), !!x[2], '')}</span></li>`).join('')}</ul>` : '<p class="muted">Nothing scheduled yet.</p>'}
-<p class="muted small">We handle these for you. This is so you know what's happening.</p>
-</section>
-<section class="card"><h2>Setup ${setupLeft ? `<span class="muted small">${setupLeft} of ${s.setup.length} left</span>` : '<span class="pill done">All done ✓</span>'}</h2>
-${setupLeft ? `<ol class="plain">${s.setup.map((x, i) => `<li class="chk ${x[1] ? 'ok' : 'na'}"><span class="dot" aria-hidden="true"></span><span>${i + 1}. ${h(x[0])}</span><span class="v">${x[1] ? 'Done' : 'Open'}</span></li>`).join('')}</ol>` : ''}
-</section>
-${(s.books.q || []).length ? `<section class="card"><h2>Questions for you</h2><ul class="plain">${s.books.q.map((q) => `<li>${h(fmtDate(q[0]))} · ${h(q[1])} · ${money(q[2])}<div class="small">${h(q[3])}</div></li>`).join('')}</ul></section>` : ''}
 ${shared ? '' : `<section class="card"><h2>Send to client</h2><p class="small">Makes a private link to this page that your client opens without logging in. The numbers ride inside the link, so send a new one each month.</p><button class="pri" data-share-summary>Send to client</button><div id="shareOut"></div></section>`}`;
 }
 const b64u = (bytes) => btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
@@ -944,7 +906,7 @@ async function unpackSummary(s) {
   const bytes = unb64u(s.slice(1));
   const raw = s[0] === 'z' ? new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer()) : bytes;
   const o = JSON.parse(new TextDecoder().decode(raw));
-  if (!o || o.v !== 2) throw new Error('This link is not a client summary.');
+  if (!o || o.v !== 3) throw new Error('This link is not a client summary.');
   return o;
 }
 async function renderShared() {
@@ -1270,10 +1232,22 @@ app.addEventListener('submit', async (e) => {
   finally { S.busy = false; document.activeElement?.blur?.(); render(true); if (S.flash) app.querySelector('.flash')?.scrollIntoView({ block: 'nearest' }); }
 });
 app.addEventListener('click', (e) => {
+  const md = e.target.closest('[data-pmode]');
   const mp = e.target.closest('[data-mpick]');
-  if (!mp) return;
-  const sec = mp.closest('section');
-  sec.querySelectorAll('[data-mpick]').forEach((x) => x.toggleAttribute('aria-current', x === mp));
+  if (!md && !mp) return;
+  const sec = (md || mp).closest('section');
+  if (md) {
+    const g = md.dataset.pmode;
+    sec.querySelectorAll('[data-pmode]').forEach((x) => x.toggleAttribute('aria-current', x === md));
+    sec.querySelectorAll('.mpicks').forEach((x) => { x.hidden = x.dataset.for !== g; });
+    const panels = [...sec.querySelectorAll(`.mpanel[data-g="${g}"]`)];
+    sec.querySelectorAll('.mpanel').forEach((x) => { x.hidden = x !== panels[panels.length - 1]; });
+    const picks = [...sec.querySelectorAll(`.mpicks[data-for="${g}"] [data-mpick]`)];
+    picks.forEach((x, i) => x.toggleAttribute('aria-current', i === picks.length - 1));
+    return;
+  }
+  const row = mp.closest('.mpicks');
+  row.querySelectorAll('[data-mpick]').forEach((x) => x.toggleAttribute('aria-current', x === mp));
   sec.querySelectorAll('.mpanel').forEach((x) => { x.hidden = x.dataset.mp !== mp.dataset.mpick; });
 });
 app.addEventListener('click', async (e) => {
