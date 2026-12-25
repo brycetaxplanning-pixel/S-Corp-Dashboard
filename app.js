@@ -1,8 +1,8 @@
 // Payroll dashboard for single-member S-corp clients.
 // Data lives in this page's private database (db); proof files in its asset store.
 // All tax math comes from ./engine (same code as the tested server version).
-import * as E from './engine/index.js?v=1798241746';
-import * as store from './store.js?v=1798241746';
+import * as E from './engine/index.js?v=1798242001';
+import * as store from './store.js?v=1798242001';
 
 {
 const app = document.getElementById('app');
@@ -37,7 +37,7 @@ const STEPS = [
   { step: 'efile_service', label: 'Added to e-file service', hint: 'Screenshot of the business in your e-file account' },
   { step: 'statement_link', label: 'Bank statement link sent', hint: 'Screenshot of the message or the Dropbox file request link' },
 ];
-const TABS = [['setup', 'Checklist'], ['schedule', 'Payroll schedule'], ['summary', 'Financials'], ['calc', 'Calculator'], ['issues', 'Issues']];
+const TABS = [['setup', 'Checklist'], ['schedule', 'Tax schedule'], ['summary', 'Financials'], ['calc', 'Calculator'], ['issues', 'Issues']];
 const HUES = ['--s1', '--s2', '--s3', '--s4', '--s5', '--s6', '--s7', '--s8'];
 const hueOf = (slug) => `var(${HUES[[...slug].reduce((a, ch) => (a * 31 + ch.charCodeAt(0)) >>> 0, 7) % HUES.length]})`;
 const initials = (name) => name.split(/\s+/).filter(Boolean).map((w) => w[0]).slice(0, 2).join('').toUpperCase();
@@ -144,6 +144,25 @@ function obHealth(o, t = todayISO()) {
   if (E.addDays(t, 7) >= o.dueDate || o.status === 'in_progress') return 'soon';
   return 'ok';
 }
+// Annual returns and state filings, beyond payroll.
+function annualFilings(c) {
+  if (c.status !== 'active' || !c.startDate) return [];
+  const sy = Number(c.startDate.slice(0, 4));
+  const years = yearsFor(c);
+  const last = years.length ? years[years.length - 1] : sy;
+  const firstS = c.adp2026 ? Math.min(2026, sy) : sy; // first tax year as an S-corp
+  const mk = (type, period, dueDate, title, note = '') => ({ key: `${c.slug}:${type}:${period}`, clientSlug: c.slug, type, period: String(period), dueDate, amount: null, title, note });
+  const out = [];
+  for (let t = Math.min(firstS, sy - 1); t <= last; t++) {
+    out.push(mk('F1040', t, E.rollForward(`${t + 1}-04-15`), `Form 1040 ${t}`, 'Extension (Form 4868) moves it to Oct 15'));
+    if (t >= firstS) {
+      out.push(mk('F1120S', t, E.rollForward(`${t + 1}-03-15`), `Form 1120-S and K-1 ${t}`, 'Extension (Form 7004) moves it to Sep 15'));
+      out.push(mk('F1099', t, E.rollForward(`${t + 1}-01-31`), `1099-NEC ${t}`, 'Only if contractors were paid $2,000 or more'));
+    }
+  }
+  for (let y = sy; y <= last + 1; y++) out.push(mk('FL_ANNUAL', y, E.rollForward(`${y}-05-01`), `Florida annual report ${y}`, 'Sunbiz. $400 late fee after May 1'));
+  return out;
+}
 function obligationsFor(c) {
   return memo(`obs:${c.slug}`, () => {
     const gen = [];
@@ -155,6 +174,7 @@ function obligationsFor(c) {
       if (est) for (const o of obs) if (o.type === 'EST_TAX') o.amount = r2(Math.max(0, (est.requiredAnnual - est.withholding) / 4));
       gen.push(...obs);
     }
+    gen.push(...annualFilings(c));
     const keys = new Set(gen.map((o) => o.key));
     const out = gen.map((o) => {
       const st = S.data.obligations[o.key];
@@ -325,7 +345,7 @@ function clientView(slug) {
   const year = S.year && (years.includes(S.year) || S.tab === 'books') ? S.year : (years.includes(ty) ? ty : years[0] || ty);
   let body = '';
   if (!TABS.some((x) => x[0] === S.tab)) S.tab = 'setup';
-  if (S.tab === 'schedule') body = filingsChecklist(c) || '<section class="card"><h2>Payroll schedule</h2><p class="muted">Nothing scheduled yet.</p></section>';
+  if (S.tab === 'schedule') body = filingsChecklist(c) || '<section class="card"><h2>Tax schedule</h2><p class="muted">Nothing scheduled yet.</p></section>';
   else if (S.tab === 'summary') body = summaryView(buildSummary(c, summaryYear(c)), false);
   else if (S.tab === 'calc') body = calcTab(c, year, years);
   else if (S.tab === 'issues') body = issuesTab(c);
@@ -348,14 +368,36 @@ function scheduleLabel(o) {
   if (o.type === 'FUTA_DEPOSIT') return `FUTA deposit · ${p}`;
   if (o.type === 'F940') return `Form 940 · ${p}`;
   if (o.type === 'W2W3') return `W-2 and W-3 · ${p}`;
+  if (o.type === 'F1120S') return `Form 1120-S and K-1 · ${p}`;
+  if (o.type === 'F1040') return `Form 1040 · ${p}`;
+  if (o.type === 'F1099') return `1099-NEC (if contractors paid $2,000+) · ${p}`;
+  if (o.type === 'FL_ANNUAL') return `Florida annual report (Sunbiz) · ${p}`;
   const en = p.match(/^(\d{4})-(\d)$/);
   if (o.type === 'EST_TAX' && en) return `1040-ES payment · ${['1st', '2nd', '3rd', '4th'][Number(en[2]) - 1]} for ${en[1]}`;
   return `${E.OBLIGATION_TYPES[o.type] || o.type} · ${p}`;
 }
+function depositTier(c) {
+  const y = summaryYear(c);
+  if (!E.TAX_TABLES[y]) return ['unknown', 'Not known yet', `No ${y} tax tables loaded.`];
+  if (!E.PERIODS_PER_YEAR[c.payFrequency]) return ['unknown', 'Not known yet', 'Needs a pay schedule.'];
+  const { plan, yearRuns } = planFor(c, y);
+  const annual = sum(yearRuns, 'liability941');
+  if (!(plan.projectedProfit > 0) || !(annual > 0)) return ['unknown', 'Not known yet', 'Needs a profit estimate (Calculator) or bank statements to project wages.'];
+  if ((c.lookbackTotal || 0) > 50000) return ['semi', 'Semiweekly', 'Over $50,000 in the lookback period: deposit within days of each payday.'];
+  const monthly = obligationsFor(c).some((o) => o.type === 'FED_DEPOSIT' && String(o.period).startsWith(String(y)) && /^\d{4}-\d{2}$/.test(String(o.period)));
+  if (annual <= 1000) return ['annual', 'Annual (Form 944)', `About ${money0(annual)} for the year, under $1,000: can file one Form 944 instead of four 941s. Ask the IRS by April 1.`];
+  if (monthly) return ['monthly', 'Monthly', `About ${money0(annual)} for the year: deposit by the 15th of the next month.`];
+  return ['quarterly', 'Quarterly (with Form 941)', `About ${money0(annual)} for the year, under $2,500 a quarter: pay with each 941.`];
+}
+function depositLine(c) {
+  if (c.status !== 'active') return '';
+  const [k, name, why] = depositTier(c);
+  return `<div class="tier ${k}"><span>Payroll tax deposits</span><b>${h(name)}</b><small>${h(why)}</small></div>`;
+}
 function filingsChecklist(c) {
   if (!yearsFor(c).length) return '';
   const t = todayISO();
-  const types = ['FED_DEPOSIT', 'F941', 'RT6', 'FUTA_DEPOSIT', 'F940', 'W2W3'];
+  const types = ['FED_DEPOSIT', 'F941', 'RT6', 'FUTA_DEPOSIT', 'F940', 'W2W3', 'F1099', 'F1120S', 'EST_TAX', 'F1040', 'FL_ANNUAL'];
   const obs = obligationsFor(c).filter((o) => types.includes(o.type) && !(o.type === 'FED_DEPOSIT' && /Q/.test(String(o.period))) && (o.status !== 'done' || o.completedAt >= E.addDays(t, -45)))
     .sort((a, b) => a.dueDate.localeCompare(b.dueDate) || types.indexOf(a.type) - types.indexOf(b.type));
   const shown = obs.filter((o) => o.status === 'done' || o.dueDate <= E.addDays(t, 410));
@@ -374,7 +416,8 @@ function filingsChecklist(c) {
     }
     return `<li class="chk sched ${cls}"><span class="dot" aria-hidden="true"></span><span>${h(scheduleLabel(o))}${/ADP/.test(o.note || '') ? ' <span class="muted small">(ADP files)</span>' : ''}</span><span class="v">${dueTag(o.dueDate, false)}</span>${state ? `<span class="why">${state}</span>` : ''}</li>`;
   };
-  return `<section class="card"><h2>Payroll schedule</h2>
+  return `<section class="card"><h2>Tax schedule</h2>
+${depositLine(c)}
 ${shown.length ? `<ul class="plain">${shown.map(row).join('')}</ul>` : '<p class="muted">Nothing scheduled yet. Set the pay schedule in Settings.</p>'}
 </section>`;
 }
@@ -406,7 +449,7 @@ function issuesFor(c) {
     const open = setupFor(c).filter((x) => x.status !== 'done' && x.status !== 'not_needed');
     if (open.length && c.startDate <= E.addDays(t, 30)) add(c.startDate <= t ? 'bad' : 'warn', `${open.length} setup step${open.length > 1 ? 's' : ''} still open and payroll starts ${fmtDate(c.startDate)}: ${open.map((x) => x.label).join(', ')}.`);
     for (const o of obligationsFor(c)) {
-      if (!['FED_DEPOSIT', 'F941', 'RT6', 'F940', 'W2W3', 'FUTA_DEPOSIT', 'EST_TAX'].includes(o.type) || /ADP/.test(o.note || '')) continue;
+      if (!['FED_DEPOSIT', 'F941', 'RT6', 'F940', 'W2W3', 'FUTA_DEPOSIT', 'EST_TAX', 'F1120S', 'F1040', 'F1099', 'FL_ANNUAL'].includes(o.type) || /ADP/.test(o.note || '')) continue;
       if (o.status !== 'done' && o.dueDate < t) add('bad', `Overdue: ${scheduleLabel(o)} was due ${fmtDate(o.dueDate)}.`);
       else if (o.status === 'done' && !o.acceptedAt && o.completedAt <= E.addDays(t, -14) && o.type !== 'EST_TAX') add('bad', `Follow up: ${scheduleLabel(o)} submitted ${fmtDate(o.completedAt)}, no acceptance yet.`);
       else if (o.status !== 'done' && o.dueDate <= E.addDays(t, 7)) add('warn', `Due this week: ${scheduleLabel(o)} by ${fmtDate(o.dueDate)}.`);
