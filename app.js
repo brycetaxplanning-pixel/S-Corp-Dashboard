@@ -1,8 +1,8 @@
 // Payroll dashboard for single-member S-corp clients.
 // Data lives in this page's private database (db); proof files in its asset store.
 // All tax math comes from ./engine (same code as the tested server version).
-import * as E from './engine/index.js?v=1798238948';
-import * as store from './store.js?v=1798238948';
+import * as E from './engine/index.js?v=1798239588';
+import * as store from './store.js?v=1798239588';
 
 {
 const app = document.getElementById('app');
@@ -786,10 +786,7 @@ function buildSummary(c, year) {
   // each tax: [label, plain-English line, projected for the year, paid so far]
   const taxes = [
     ['Federal income tax', 'Your personal tax on everything you earn: wages and business profit.', est ? est.projectedTax : null, r2(S2(runs, 'fit') + estPaid)],
-    ['Social Security: your half', '6.2% taken out of your paycheck.', yearRuns ? S2(yearRuns, 'ssEe') : null, S2(runs, 'ssEe')],
-    ['Social Security: company half', 'The company matches your 6.2%.', yearRuns ? S2(yearRuns, 'ssEr') : null, S2(runs, 'ssEr')],
-    ['Medicare: your half', '1.45% taken out of your paycheck.', yearRuns ? r2(S2(yearRuns, 'medEe') + S2(yearRuns, 'addlMed')) : null, r2(S2(runs, 'medEe') + S2(runs, 'addlMed'))],
-    ['Medicare: company half', 'The company matches your 1.45%.', yearRuns ? S2(yearRuns, 'medEr') : null, S2(runs, 'medEr')],
+    ['Social Security & Medicare', '15.3% of your wages: half comes out of your paycheck, half is paid by the company. Sent to the IRS together in one payment.', yearRuns ? r2(S2(yearRuns, 'ssEe') + S2(yearRuns, 'ssEr') + S2(yearRuns, 'medEe') + S2(yearRuns, 'medEr') + S2(yearRuns, 'addlMed')) : null, r2(S2(runs, 'ssEe') + S2(runs, 'ssEr') + S2(runs, 'medEe') + S2(runs, 'medEr') + S2(runs, 'addlMed'))],
     ['Federal unemployment (FUTA)', 'Paid by the company on the first $7,000 of wages.', yearRuns ? S2(yearRuns, 'futa') : null, S2(runs, 'futa')],
     ['Florida reemployment tax (RT-6)', "Florida's S-corp payroll tax, on the first $7,000 of wages.", yearRuns ? S2(yearRuns, 'rt6') : null, S2(runs, 'rt6')],
   ];
@@ -831,8 +828,7 @@ function monthPanel(x, year, open) {
 </div>
 <table class="kv"><tbody>
 <tr><th>Federal income tax withheld</th><td>${m(x.fit)}</td></tr>
-<tr><th>Social Security (you + company)</th><td>${m(x.ss)}</td></tr>
-<tr><th>Medicare (you + company)</th><td>${m(x.med)}</td></tr>
+<tr><th>Social Security &amp; Medicare</th><td>${m(Number(x.ss) + Number(x.med))}</td></tr>
 ${Number(x.est) ? `<tr><th>Estimated tax payment</th><td>${m(x.est)}</td></tr>` : ''}
 ${Number(x.dist) ? `<tr><th>Distributions you took</th><td>${m(x.dist)}</td></tr>` : ''}
 </tbody></table>
@@ -861,7 +857,7 @@ ${s.est?.next && Number(s.est.next[1]) > 0 ? `<div class="callout"><span>Next th
 ${taxes.map((x) => `<div class="taxrow"><span><b>${h(x[0])}</b><small>${h(x[1])}</small></span><span>${x[2] == null ? '—' : m(x[2])}</span><span class="paid">${m(x[3])}</span><span class="left">${x[2] == null ? '—' : m(Math.max(0, Number(x[2]) - Number(x[3])))}</span></div>`).join('')}
 <div class="taxrow total"><span><b>Total</b></span><span>${projTax == null ? '—' : m(projTax)}</span><span class="paid">${m(paidTax)}</span><span class="left">${projTax == null ? '—' : m(Math.max(0, projTax - paidTax))}</span></div>
 </div>
-<p class="muted small">Social Security and Medicare are paid by both you and your company. Federal income tax "paid" includes what's withheld from your paychecks plus any estimated payments.</p>
+<p class="muted small">Federal income tax "paid" includes what's withheld from your paychecks plus any estimated payments.</p>
 </section>
 <section class="card"><h2>Month by month</h2>
 <div class="mpicks" role="tablist">${months.map((x) => `<button data-mpick="${x.m}"${x.m === cur ? ' aria-current="true"' : ''}>${MON[x.m - 1]}</button>`).join('')}</div>
