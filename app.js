@@ -1,8 +1,8 @@
 // Payroll dashboard for single-member S-corp clients.
 // Data lives in this page's private database (db); proof files in its asset store.
 // All tax math comes from ./engine (same code as the tested server version).
-import * as E from './engine/index.js?v=1798240042';
-import * as store from './store.js?v=1798240042';
+import * as E from './engine/index.js?v=1798240839';
+import * as store from './store.js?v=1798240839';
 
 {
 const app = document.getElementById('app');
@@ -37,7 +37,7 @@ const STEPS = [
   { step: 'efile_service', label: 'Added to e-file service', hint: 'Screenshot of the business in your e-file account' },
   { step: 'statement_link', label: 'Bank statement link sent', hint: 'Screenshot of the message or the Dropbox file request link' },
 ];
-const TABS = [['setup', 'Checklist'], ['schedule', 'Payroll schedule'], ['summary', 'Financials'], ['calc', 'Calculator']];
+const TABS = [['setup', 'Checklist'], ['schedule', 'Payroll schedule'], ['summary', 'Financials'], ['calc', 'Calculator'], ['issues', 'Issues']];
 const HUES = ['--s1', '--s2', '--s3', '--s4', '--s5', '--s6', '--s7', '--s8'];
 const hueOf = (slug) => `var(${HUES[[...slug].reduce((a, ch) => (a * 31 + ch.charCodeAt(0)) >>> 0, 7) % HUES.length]})`;
 const initials = (name) => name.split(/\s+/).filter(Boolean).map((w) => w[0]).slice(0, 2).join('').toUpperCase();
@@ -328,11 +328,12 @@ function clientView(slug) {
   if (S.tab === 'schedule') body = filingsChecklist(c) || '<section class="card"><h2>Payroll schedule</h2><p class="muted">Nothing scheduled yet.</p></section>';
   else if (S.tab === 'summary') body = summaryView(buildSummary(c, summaryYear(c)), false);
   else if (S.tab === 'calc') body = calcTab(c, year, years);
+  else if (S.tab === 'issues') body = issuesTab(c);
   else body = setupTab(c);
   return `${flashHtml()}
 <a class="back" href="#">‹ All clients</a>
 <div class="hero" style="--mod:${hueOf(c.slug)}"><div class="chead"><div><h1>${h(c.name)}</h1><div class="muted">${h(c.entity || '')}${c.einLast4 ? ` · EIN ending ${h(c.einLast4)}` : ''}</div></div>${pill(hl.color, c.status === 'prospect' ? 'Prospect' : COLOR[hl.color])}</div></div>
-<nav class="tabs" style="--mod:${hueOf(c.slug)}" aria-label="Client sections">${TABS.map(([k, v]) => `<button data-tab="${k}"${k === S.tab ? ' aria-current="page"' : ''}>${v}</button>`).join('')}</nav>
+<nav class="tabs" style="--mod:${hueOf(c.slug)}" aria-label="Client sections">${TABS.map(([k, v]) => { const n = k === 'issues' ? issuesFor(c).filter((x) => x[0] === 'bad').length : 0; return `<button data-tab="${k}"${k === S.tab ? ' aria-current="page"' : ''}>${v}${n ? ` <span class="badge">${n}</span>` : ''}</button>`; }).join('')}</nav>
 ${body}`;
 }
 const yearBar = (years, year) => (years.length > 1 ? `<div class="years">${years.map((y) => `<button data-year="${y}"${y === year ? ' aria-current="page"' : ''}>${y}</button>`).join('')}</div>` : '');
@@ -376,6 +377,49 @@ function filingsChecklist(c) {
   };
   return `<section class="card"><h2>Payroll schedule</h2>
 ${shown.length ? `<ul class="plain">${shown.map(row).join('')}</ul>` : '<p class="muted">Nothing scheduled yet. Set the pay schedule in Settings.</p>'}
+</section>`;
+}
+
+// ---------- issues (only Bryce sees these) ----------
+function issuesFor(c) {
+  return memo(`issues:${c.slug}`, () => {
+    const out = [];
+    const t = todayISO();
+    if (c.status !== 'active') return out;
+    const add = (lvl, text) => out.push([lvl, text]);
+    if (!c.startDate) { add('bad', 'No first payroll date, so nothing can be scheduled or projected.'); return out; }
+    if (!E.PERIODS_PER_YEAR[c.payFrequency]) add('bad', 'No pay schedule, so paychecks, taxes and the projection can\'t be calculated.');
+    // bank statements: every month from the start through last month needs one
+    const lastMonth = (() => { const d = new Date(Number(t.slice(0, 4)), Number(t.slice(5, 7)) - 2, 1); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}`; })();
+    const have = new Set(Object.values(S.data.transactions).filter((x) => x.client === c.slug).map((x) => x.month));
+    const missing = [];
+    for (let ym = c.startDate.slice(0, 7); ym <= lastMonth; ) { if (!have.has(ym)) missing.push(ym); const [y, m] = ym.split('-').map(Number); ym = m === 12 ? `${y + 1}-01` : `${y}-${pad(m + 1)}`; }
+    const mname = (ym) => `${MON[Number(ym.slice(5)) - 1]} ${ym.slice(0, 4)}`;
+    if (missing.length) add('bad', `Missing bank statement${missing.length > 1 ? 's' : ''}: ${missing.map(mname).join(', ')}. Business income, expenses and the projection are incomplete.`);
+    const y = summaryYear(c);
+    const closed = Object.values(monthsFor(c.slug, y)).filter((m) => m.closed).length;
+    if (!closed && (c.manualProfit === null || c.manualProfit === undefined || c.manualProfit === '')) add('bad', `No profit estimate for ${y} and no bank statements yet, so projected income and tax are guesses. Enter the expected profit on the Calculator.`);
+    const qs = Object.values(S.data.transactions).filter((x) => x.client === c.slug && x.question && !x.answer).length;
+    if (qs) add('warn', `${qs} bank transaction${qs > 1 ? 's' : ''} waiting on an answer from the client.`);
+    const unc = Object.values(S.data.transactions).filter((x) => x.client === c.slug && (!x.category || x.category === 'uncategorized')).length;
+    if (unc) add('warn', `${unc} bank transaction${unc > 1 ? 's' : ''} not categorized yet.`);
+    const est = c.est || {};
+    const open = setupFor(c).filter((x) => x.status !== 'done' && x.status !== 'not_needed');
+    if (open.length && c.startDate <= E.addDays(t, 30)) add(c.startDate <= t ? 'bad' : 'warn', `${open.length} setup step${open.length > 1 ? 's' : ''} still open and payroll starts ${fmtDate(c.startDate)}: ${open.map((x) => x.label).join(', ')}.`);
+    for (const o of obligationsFor(c)) {
+      if (!['FED_DEPOSIT', 'F941', 'RT6', 'F940', 'W2W3', 'FUTA_DEPOSIT', 'EST_TAX'].includes(o.type) || /ADP/.test(o.note || '')) continue;
+      if (o.status !== 'done' && o.dueDate < t) add('bad', `Overdue: ${scheduleLabel(o)} was due ${fmtDate(o.dueDate)}.`);
+      else if (o.status === 'done' && !o.acceptedAt && o.completedAt <= E.addDays(t, -14) && o.type !== 'EST_TAX') add('bad', `Follow up: ${scheduleLabel(o)} submitted ${fmtDate(o.completedAt)}, no acceptance yet.`);
+      else if (o.status !== 'done' && o.dueDate <= E.addDays(t, 7)) add('warn', `Due this week: ${scheduleLabel(o)} by ${fmtDate(o.dueDate)}.`);
+    }
+    if (E.TAX_TABLES[y] && !E.TAX_TABLES[y].withholdingOfficial) add('warn', `${y} withholding uses provisional tables until the IRS releases the official ones.`);
+    return out.sort((a, b) => (a[0] === b[0] ? 0 : a[0] === 'bad' ? -1 : 1));
+  });
+}
+function issuesTab(c) {
+  const list = issuesFor(c);
+  return `<section class="card"><h2>Issues <span class="muted small">only you see this</span></h2>
+${list.length ? `<ul class="plain">${list.map((x) => `<li class="chk ${x[0] === 'bad' ? 'bad' : 'wait'}"><span class="dot" aria-hidden="true"></span><span>${h(x[1])}</span></li>`).join('')}</ul>` : '<p class="big">Nothing missing. ✓</p>'}
 </section>`;
 }
 
