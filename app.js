@@ -1,8 +1,8 @@
 // Payroll dashboard for single-member S-corp clients.
 // Data lives in this page's private database (db); proof files in its asset store.
 // All tax math comes from ./engine (same code as the tested server version).
-import * as E from './engine/index.js?v=1798241499';
-import * as store from './store.js?v=1798241499';
+import * as E from './engine/index.js?v=1798241746';
+import * as store from './store.js?v=1798241746';
 
 {
 const app = document.getElementById('app');
@@ -834,15 +834,26 @@ function buildSummary(c, year) {
     ['Federal unemployment (FUTA)', 'Paid by the company on the first $7,000 of wages.', yearRuns ? S2(yearRuns, 'futa') : null, S2(runs, 'futa')],
     ['Florida reemployment tax (RT-6)', "Florida's S-corp payroll tax, on the first $7,000 of wages.", yearRuns ? S2(yearRuns, 'rt6') : null, S2(runs, 'rt6')],
   ];
-  const nowM = t.slice(0, 4) > String(year) ? 12 : t.slice(0, 4) < String(year) ? 0 : Number(t.slice(5, 7)) - 1; // finished months only
+  const lastDone = t.slice(0, 4) > String(year) ? 12 : t.slice(0, 4) < String(year) ? 1 : Math.max(1, Number(t.slice(5, 7)) - 1);
   const months = [];
-  for (let i = 1; i <= Math.max(1, nowM); i++) {
+  const depositsMonthly = new Set(obligationsFor(c).filter((o) => o.type === 'FED_DEPOSIT' && /^\d{4}-\d{2}$/.test(String(o.period))).map((o) => o.period));
+  for (let i = 1; i <= 12; i++) {
     const ym = `${year}-${pad(i)}`;
-    const pl = E.profitAndLoss(tx.filter((x) => x.month === ym));
-    months.push([i, pl.income, pl.expense, pl.net]);
+    const mt = tx.filter((x) => x.month === ym);
+    const inc = {}, exp = {};
+    for (const x of mt) { const k = KINDS[x.category]; if (k === 'income') inc[x.category] = r2((inc[x.category] || 0) + x.amount); else if (k === 'expense') exp[x.category] = r2((exp[x.category] || 0) - x.amount * (x.category === 'meals' ? 0.5 : 1)); }
+    const mr = runs.filter((r) => r.payDate.startsWith(ym));
+    const q = Math.ceil(i / 3);
+    const qtd = runs.filter((r) => { const mm = Number(r.payDate.slice(5, 7)); return Math.ceil(mm / 3) === q && mm <= i; });
+    const fedOwed = depositsMonthly.has(ym) ? S2(mr, 'liability941') : S2(qtd, 'liability941');
+    const owed = r2(fedOwed + S2(qtd, 'rt6') + S2(runs.filter((r) => Number(r.payDate.slice(5, 7)) <= i), 'futa'));
+    const bal = S.data.months[`${c.slug}:${ym}`]?.endingBalance;
+    months.push([i, inc, exp, S2(mr, 'gross'), r2(S2(mr, 'ssEr') + S2(mr, 'medEr') + S2(mr, 'futa') + S2(mr, 'rt6')),
+      r2(mt.filter((x) => x.category === 'owner_contribution').reduce((a, x) => a + x.amount, 0)), r2(-mt.filter((x) => x.category === 'distribution').reduce((a, x) => a + x.amount, 0)),
+      bal === undefined || bal === null || bal === '' ? null : Number(bal), owed]);
   }
   return {
-    v: 3, name: c.name, entity: c.entity || '', year, asOf: t,
+    v: 4, name: c.name, entity: c.entity || '', year, asOf: t, lastDone,
     income: est ? { total: r2(est.wages + Math.max(0, est.k1)), wages: est.wages, k1: est.k1, profit: plan?.projectedProfit ?? null } : null,
     earned: { wages: S2(runs, 'gross'), dist: r2(-tx.filter((x) => x.category === 'distribution').reduce((a, x) => a + x.amount, 0)), net: S2(runs, 'net'), checks: runs.length },
     taxes, est: est ? { left: r2(Math.max(0, est.projectedTax - est.withholding - est.totalPaid)), next: est.nextDue ? [est.nextDue.dueDate, est.recommendedNext] : null } : null,
@@ -854,18 +865,67 @@ const bar = (a, b, cls = '') => { const p = b > 0 ? Math.max(0, Math.min(100, (a
 function booksPanels(s) {
   const m = (v) => money0(Number(v) || 0);
   const ms = s.months || [];
-  const tot = (rows) => rows.reduce((a, x) => [a[0] + Number(x[1]), a[1] + Number(x[2]), a[2] + Number(x[3])], [0, 0, 0]);
-  const cards = (v) => `<div class="hcards three"><div class="hc in"><span>Income</span><b>${m(v[0])}</b></div><div class="hc out"><span>Expenses</span><b>${m(v[1])}</b></div><div class="hc ${v[2] >= 0 ? 'in' : 'out'}"><span>Profit</span><b>${m(v[2])}</b></div></div>`;
-  const quarters = [1, 2, 3, 4].filter((q) => ms.some((x) => Math.ceil(x[0] / 3) === q));
+  const finished = Math.max(1, Number(s.lastDone) || 1);
+  const addMap = (a, b) => { for (const [k, v] of Object.entries(b || {})) a[k] = r2((a[k] || 0) + Number(v)); return a; };
+  // month row: [m, incomeByCat, expenseByCat, ownerWages, employerPayrollTax, contributions, distributions, endingCash, taxesOwed]
+  const agg = (rows) => {
+    const inc = {}, exp = {};
+    let wages = 0, er = 0, contrib = 0, dist = 0;
+    for (const x of rows) { addMap(inc, x[1]); addMap(exp, x[2]); wages += Number(x[3]) || 0; er += Number(x[4]) || 0; contrib += Number(x[5]) || 0; dist += Number(x[6]) || 0; }
+    const income = Object.values(inc).reduce((a, v) => a + v, 0);
+    const expenses = Object.values(exp).reduce((a, v) => a + v, 0) + wages + er;
+    const last = rows[rows.length - 1];
+    return { inc, exp, wages: r2(wages), er: r2(er), contrib: r2(contrib), dist: r2(dist), income: r2(income), expenses: r2(expenses), profit: r2(income - expenses), cash: last ? last[7] : null, owed: last ? Number(last[8]) || 0 : 0, endM: last ? last[0] : 0 };
+  };
+  const pct = (a, b) => (b ? `${Math.round((a / b) * 100)}%` : '—');
+  const details = (p, prev) => {
+    const ytd = agg(ms.filter((x) => x[0] <= p.endM));
+    const expRows = [...Object.entries(p.exp).map(([k, v]) => [CATNAME[k] || k, v]), ...(p.wages ? [["Owner's wages (payroll)", p.wages]] : []), ...(p.er ? [['Payroll taxes (company share)', p.er]] : [])].filter((x) => x[1]).sort((a, b) => b[1] - a[1]);
+    const incRows = Object.entries(p.inc).map(([k, v]) => [CATNAME[k] || k, v]).filter((x) => x[1]).sort((a, b) => b[1] - a[1]);
+    const max = Math.max(1, ...expRows.map((x) => x[1]));
+    const equity = p.cash == null ? null : r2(p.cash - p.owed);
+    const change = (a, b) => { if (!prev || !b) return ''; const d = a - b; return `<span class="${d >= 0 ? 'up' : 'down'}">${d >= 0 ? '▲' : '▼'} ${m(Math.abs(d))}</span>`; };
+    return `<details class="more"><summary>Full details</summary>
+<h3>Income statement</h3>
+<table class="kv"><tbody>
+${incRows.map((x) => `<tr><th>${h(x[0])}</th><td>${m(x[1])}</td></tr>`).join('') || '<tr><th>Income</th><td>$0</td></tr>'}
+<tr class="total"><th>Total income</th><td>${m(p.income)}</td></tr>
+${expRows.map((x) => `<tr><th>${h(x[0])}</th><td>${m(x[1])}</td></tr>`).join('')}
+<tr class="total"><th>Total expenses</th><td>${m(p.expenses)}</td></tr>
+<tr class="total"><th>Net profit</th><td>${m(p.profit)}</td></tr>
+</tbody></table>
+<h3>Balance sheet <span class="muted small">end of period</span></h3>
+<table class="kv"><tbody>
+<tr><th>Cash in the bank</th><td>${p.cash == null ? '—' : m(p.cash)}</td></tr>
+<tr class="total"><th>Total assets</th><td>${p.cash == null ? '—' : m(p.cash)}</td></tr>
+<tr><th>Payroll taxes owed, not yet paid</th><td>${m(p.owed)}</td></tr>
+<tr class="total"><th>Total liabilities</th><td>${m(p.owed)}</td></tr>
+<tr><th>Profit this year</th><td>${m(ytd.profit)}</td></tr>
+<tr><th>Distributions taken this year</th><td>${ytd.dist ? `−${m(ytd.dist)}` : '$0'}</td></tr>
+${ytd.contrib ? `<tr><th>Money you put in this year</th><td>${m(ytd.contrib)}</td></tr>` : ''}
+<tr><th>Equity from before this year</th><td>${equity == null ? '—' : m(r2(equity - ytd.profit + ytd.dist - ytd.contrib))}</td></tr>
+<tr class="total"><th>Total equity</th><td>${equity == null ? '—' : m(equity)}</td></tr>
+</tbody></table>
+<h3>Breakdown</h3>
+<div class="hcards three">
+  <div class="hc"><span>Profit margin</span><b>${pct(p.profit, p.income)}</b></div>
+  <div class="hc"><span>Income vs last period</span><b>${change(p.income, prev?.income) || '—'}</b></div>
+  <div class="hc"><span>Expenses vs last period</span><b>${change(-p.expenses, -(prev?.expenses || 0)) && prev?.expenses ? `<span class="${p.expenses <= prev.expenses ? 'up' : 'down'}">${p.expenses <= prev.expenses ? '▼' : '▲'} ${m(Math.abs(p.expenses - prev.expenses))}</span>` : '—'}</b></div>
+</div>
+${expRows.length ? `<h3 class="small muted">Where the money went</h3>${expRows.map((x) => `<div class="hbar"><span>${h(x[0])}</span><b>${m(x[1])} · ${pct(x[1], p.expenses)}</b>${bar(x[1], max, 'warm')}</div>`).join('')}` : ''}
+</details>`;
+  };
+  const cards = (p) => `<div class="hcards three"><div class="hc in"><span>Income</span><b>${m(p.income)}</b></div><div class="hc out"><span>Expenses</span><b>${m(p.expenses)}</b></div><div class="hc ${p.profit >= 0 ? 'in' : 'out'}"><span>Profit</span><b>${m(p.profit)}</b></div></div>`;
+  const qOf = (mm) => Math.ceil(mm / 3);
   const groups = {
-    month: ms.map((x) => [`m${x[0]}`, MON[x[0] - 1], [x[1], x[2], x[3]]]),
-    quarter: quarters.map((q) => [`q${q}`, `Q${q}`, tot(ms.filter((x) => Math.ceil(x[0] / 3) === q))]),
-    year: [[`y`, String(s.year), tot(ms)]],
+    month: ms.map((x, i) => [`m${x[0]}`, MON[x[0] - 1], agg([x]), i ? agg([ms[i - 1]]) : null, x[0] === finished]),
+    quarter: [1, 2, 3, 4].map((q) => [`q${q}`, `Q${q}`, agg(ms.filter((x) => qOf(x[0]) === q)), q > 1 ? agg(ms.filter((x) => qOf(x[0]) === q - 1)) : null, q === qOf(finished)]),
+    year: [[`y`, String(s.year), agg(ms), null, true]],
   };
   const mode = 'month';
   return `<div class="modes">${[['month', 'Month'], ['quarter', 'Quarter'], ['year', 'Year']].map(([k, l]) => `<button data-pmode="${k}"${k === mode ? ' aria-current="true"' : ''}>${l}</button>`).join('')}</div>
-${Object.entries(groups).map(([k, list]) => `<div class="mpicks" data-for="${k}"${k === mode ? '' : ' hidden'}>${list.length > 1 ? list.map((x, i) => `<button data-mpick="${x[0]}"${i === list.length - 1 ? ' aria-current="true"' : ''}>${h(x[1])}</button>`).join('') : ''}</div>
-${list.map((x, i) => `<div class="mpanel" data-mp="${x[0]}" data-g="${k}"${k === mode && i === list.length - 1 ? '' : ' hidden'}>${cards(x[2])}</div>`).join('')}`).join('')}`;
+${Object.entries(groups).map(([k, list]) => `<div class="mpicks" data-for="${k}"${k === mode ? '' : ' hidden'}>${list.length > 1 ? list.map((x) => `<button data-mpick="${x[0]}"${x[4] ? ' aria-current="true"' : ''}>${h(x[1])}</button>`).join('') : ''}</div>
+${list.map((x) => `<div class="mpanel" data-mp="${x[0]}" data-g="${k}" data-def="${x[4] ? 1 : 0}"${k === mode && x[4] ? '' : ' hidden'}>${cards(x[2])}${details(x[2], x[3])}</div>`).join('')}`).join('')}`;
 }
 function summaryView(s, shared) {
   const m = (v) => money0(Number(v) || 0);
@@ -906,7 +966,7 @@ async function unpackSummary(s) {
   const bytes = unb64u(s.slice(1));
   const raw = s[0] === 'z' ? new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer()) : bytes;
   const o = JSON.parse(new TextDecoder().decode(raw));
-  if (!o || o.v !== 3) throw new Error('This link is not a client summary.');
+  if (!o || o.v !== 4) throw new Error('This link is not a client summary.');
   return o;
 }
 async function renderShared() {
@@ -1240,10 +1300,9 @@ app.addEventListener('click', (e) => {
     const g = md.dataset.pmode;
     sec.querySelectorAll('[data-pmode]').forEach((x) => x.toggleAttribute('aria-current', x === md));
     sec.querySelectorAll('.mpicks').forEach((x) => { x.hidden = x.dataset.for !== g; });
-    const panels = [...sec.querySelectorAll(`.mpanel[data-g="${g}"]`)];
-    sec.querySelectorAll('.mpanel').forEach((x) => { x.hidden = x !== panels[panels.length - 1]; });
-    const picks = [...sec.querySelectorAll(`.mpicks[data-for="${g}"] [data-mpick]`)];
-    picks.forEach((x, i) => x.toggleAttribute('aria-current', i === picks.length - 1));
+    const panel = sec.querySelector(`.mpanel[data-g="${g}"][data-def="1"]`) || sec.querySelector(`.mpanel[data-g="${g}"]`);
+    sec.querySelectorAll('.mpanel').forEach((x) => { x.hidden = x !== panel; });
+    sec.querySelectorAll(`.mpicks[data-for="${g}"] [data-mpick]`).forEach((x) => x.toggleAttribute('aria-current', x.dataset.mpick === panel.dataset.mp));
     return;
   }
   const row = mp.closest('.mpicks');
