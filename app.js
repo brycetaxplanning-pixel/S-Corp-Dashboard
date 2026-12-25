@@ -1,8 +1,8 @@
 // Payroll dashboard for single-member S-corp clients.
 // Data lives in this page's private database (db); proof files in its asset store.
 // All tax math comes from ./engine (same code as the tested server version).
-import * as E from './engine/index.js?v=1798241439';
-import * as store from './store.js?v=1798241439';
+import * as E from './engine/index.js?v=1798241499';
+import * as store from './store.js?v=1798241499';
 
 {
 const app = document.getElementById('app');
@@ -879,7 +879,7 @@ function summaryView(s, shared) {
   <div class="hc ok"><span>Tax paid so far</span><b>${m(paidTax)}</b>${projTax ? `${bar(paidTax, projTax)}<small>${Math.round((paidTax / projTax) * 100)}% of the year's tax</small>` : '<small>Across all taxes</small>'}</div>
 </div>
 ${s.est?.next && Number(s.est.next[1]) > 0 ? `<div class="callout"><span>Next thing to pay</span><b>${m(s.est.next[1])} estimated tax by ${h(fmtDate(s.est.next[0]))}</b></div>` : ''}
-<section class="card"><h2>Every tax, one by one</h2>
+<section class="card"><h2>Tax Paid Reconciliation</h2>
 <div class="taxrows">
 <div class="taxrow head"><span></span><span>This year</span><span>Paid</span><span>Left</span></div>
 ${taxes.map((x) => `<div class="taxrow"><span><b>${h(x[0])}</b><small>${h(x[1])}</small></span><span>${x[2] == null ? '—' : m(x[2])}</span><span class="paid">${m(x[3])}</span><span class="left">${x[2] == null ? '—' : m(Math.max(0, Number(x[2]) - Number(x[3])))}</span></div>`).join('')}
