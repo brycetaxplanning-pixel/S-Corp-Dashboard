@@ -1,8 +1,8 @@
 // Payroll dashboard for single-member S-corp clients.
 // Data lives in this page's private database (db); proof files in its asset store.
 // All tax math comes from ./engine (same code as the tested server version).
-import * as E from './engine/index.js?v=1798242001';
-import * as store from './store.js?v=1798242001';
+import * as E from './engine/index.js?v=1798242412';
+import * as store from './store.js?v=1798242412';
 
 {
 const app = document.getElementById('app');
@@ -22,7 +22,7 @@ const sum = (rows, k) => r2(rows.reduce((s, r) => s + (Number(r[k]) || 0), 0));
 const byDate = (a, b) => String(a.date || '').localeCompare(String(b.date || ''));
 const slugify = (s) => String(s).toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 60);
 
-const FREQ = { weekly: 'Weekly', biweekly: 'Every 2 weeks', semimonthly: 'Twice a month (15th & last day)', monthly: 'Monthly (last day)' };
+const FREQ = { weekly: 'Weekly', biweekly: 'Every 2 weeks', semimonthly: 'Twice a month (15th & last day)', monthly: 'Monthly (last day)', adhoc: 'Ad hoc (paid when needed; planned as monthly)' };
 const HEALTH = { overdue: 'Overdue', soon: 'Due soon', ok: 'Upcoming', done: 'On time', late: 'Late' };
 const COLOR = { red: 'Needs attention', yellow: 'Coming up', green: 'On track', gray: 'Not active' };
 const STEPS = [
@@ -392,7 +392,17 @@ function depositTier(c) {
 function depositLine(c) {
   if (c.status !== 'active') return '';
   const [k, name, why] = depositTier(c);
-  return `<div class="tier ${k}"><span>Payroll tax deposits</span><b>${h(name)}</b><small>${h(why)}</small></div>`;
+  return `<div class="tier ${k}"><span>Payroll tax deposits <button class="info" data-info aria-label="What is this?">i</button></span><b>${h(name)}</b><small>${h(why)}</small></div>
+<dialog id="tierInfo" class="infobox"><h3>How often payroll taxes are paid</h3>
+<p>Every paycheck has federal tax withheld plus Social Security and Medicare. The IRS sets how often the company sends that money in, based on how much it is:</p>
+<ul>
+<li><b>Annual (Form 944):</b> under $1,000 for the whole year (roughly under $5,000 in wages). Paid once a year. The IRS has to approve it.</li>
+<li><b>Quarterly:</b> under $2,500 a quarter. Paid with each quarterly Form 941.</li>
+<li><b>Monthly:</b> most S-corps. Each month's taxes are due by the 15th of the next month.</li>
+<li><b>Semiweekly:</b> only for big payrolls (over $50,000 a year). Paid within days of each payday.</li>
+</ul>
+<p class="muted small">Florida RT-6 is separate and always paid every quarter.</p>
+<form method="dialog"><button class="pri">Got it</button></form></dialog>`;
 }
 function filingsChecklist(c) {
   if (!yearsFor(c).length) return '';
@@ -866,7 +876,7 @@ function buildSummary(c, year) {
   const estPaid = sum(estPays, 'amount');
   const t = todayISO();
   const cats = Object.entries(books.byCategory).filter(([k]) => KINDS[k] === 'expense').map(([k, v]) => [CATNAME[k] || k, r2(-v)]).filter((x) => x[1] > 0).sort((a, b) => b[1] - a[1]).slice(0, 6);
-  const sched = obligationsFor(c).filter((o) => ['FED_DEPOSIT', 'F941', 'RT6', 'F940', 'W2W3', 'EST_TAX'].includes(o.type) && !(o.type === 'FED_DEPOSIT' && /Q/.test(String(o.period))))
+  const sched = obligationsFor(c).filter((o) => ['FED_DEPOSIT', 'F941', 'RT6', 'F940', 'W2W3', 'EST_TAX', 'F1120S', 'F1040', 'F1099', 'FL_ANNUAL'].includes(o.type) && !(o.type === 'FED_DEPOSIT' && /Q/.test(String(o.period))))
     .filter((o) => o.status !== 'done' || o.completedAt >= E.addDays(t, -60)).sort((a, b) => a.dueDate.localeCompare(b.dueDate)).slice(0, 6)
     .map((o) => [scheduleLabel(o), o.dueDate, o.status === 'done' ? 1 : 0]);
   const S2 = (rows, k) => sum(rows || [], k);
@@ -992,6 +1002,12 @@ ${taxes.map((x) => `<div class="taxrow"><span><b>${h(x[0])}</b><small>${h(x[1])}
 </section>
 <section class="card"><h2>Books</h2>
 ${booksPanels(s)}
+</section>
+<section class="card"><h2>What's coming up</h2>
+${(s.sched || []).length ? `<ul class="plain">${s.sched.map((x) => `<li class="chk ${x[2] ? 'ok' : x[1] < todayISO() ? 'bad' : 'na'}"><span class="dot" aria-hidden="true"></span><span>${h(x[0])}</span><span class="v">${dueTag(String(x[1]), !!x[2], '')}</span></li>`).join('')}</ul>` : '<p class="muted">Nothing scheduled yet.</p>'}
+</section>
+<section class="card"><h2>Setup ${(s.setup || []).some((x) => !x[1]) ? `<span class="muted small">${s.setup.filter((x) => !x[1]).length} of ${s.setup.length} left</span>` : '<span class="pill done">All done ✓</span>'}</h2>
+${(s.setup || []).some((x) => !x[1]) ? `<ol class="plain">${s.setup.map((x, i) => `<li class="chk ${x[1] ? 'ok' : 'na'}"><span class="dot" aria-hidden="true"></span><span>${i + 1}. ${h(x[0])}</span><span class="v">${x[1] ? 'Done' : 'Open'}</span></li>`).join('')}</ol>` : ''}
 </section>
 ${shared ? '' : `<section class="card"><h2>Send to client</h2><p class="small">Makes a private link to this page that your client opens without logging in. The numbers ride inside the link, so send a new one each month.</p><button class="pri" data-share-summary>Send to client</button><div id="shareOut"></div></section>`}`;
 }
@@ -1342,7 +1358,7 @@ app.addEventListener('click', (e) => {
   if (md) {
     const g = md.dataset.pmode;
     sec.querySelectorAll('[data-pmode]').forEach((x) => x.toggleAttribute('aria-current', x === md));
-    sec.querySelectorAll('.mpicks').forEach((x) => { x.hidden = x.dataset.for !== g; });
+    sec.querySelectorAll('.mpicks').forEach((x) => { x.hidden = x.dataset.for !== g || !x.children.length; });
     const panel = sec.querySelector(`.mpanel[data-g="${g}"][data-def="1"]`) || sec.querySelector(`.mpanel[data-g="${g}"]`);
     sec.querySelectorAll('.mpanel').forEach((x) => { x.hidden = x !== panel; });
     sec.querySelectorAll(`.mpicks[data-for="${g}"] [data-mpick]`).forEach((x) => x.toggleAttribute('aria-current', x.dataset.mpick === panel.dataset.mp));
@@ -1351,6 +1367,11 @@ app.addEventListener('click', (e) => {
   const row = mp.closest('.mpicks');
   row.querySelectorAll('[data-mpick]').forEach((x) => x.toggleAttribute('aria-current', x === mp));
   sec.querySelectorAll('.mpanel').forEach((x) => { x.hidden = x.dataset.mp !== mp.dataset.mpick; });
+});
+app.addEventListener('click', (e) => {
+  if (e.target.closest('[data-info]')) { app.querySelector('#tierInfo')?.showModal(); return; }
+  const d = e.target.closest('dialog.infobox');
+  if (d && e.target === d) d.close();
 });
 app.addEventListener('click', async (e) => {
   const b = e.target.closest('[data-share-summary]');

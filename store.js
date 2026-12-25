@@ -1,6 +1,6 @@
 // On-device storage for the payroll page, the same way the owner's other pages save:
 // records in localStorage, proof files in IndexedDB. Exposes the small db/assets API app.js uses.
-import { SEED } from './seed.js?v=1798242001';
+import { SEED } from './seed.js?v=1798242412';
 
 const KEY = 'payroll.data.v1';
 const listeners = [];
@@ -10,6 +10,17 @@ let n = Date.now();
 function load() {
   try { data = JSON.parse(localStorage.getItem(KEY) || 'null'); } catch { data = null; }
   if (!data || typeof data !== 'object' || !Object.keys(data).some((k) => k.startsWith('clients/'))) { data = { ...(data && typeof data === 'object' ? data : {}), ...JSON.parse(JSON.stringify(SEED)) }; save(); }
+}
+// One-time data fixes, applied once per device.
+const PATCHES = [
+  ['2026-12-25-christina-adhoc', (d) => { const c = d['clients/christina-houston']; if (c && !c.payFrequency) c.payFrequency = 'adhoc'; }],
+];
+function patch() {
+  let done = [];
+  try { done = JSON.parse(localStorage.getItem('payroll.patches') || '[]'); } catch { done = []; }
+  let changed = false;
+  for (const [id, fn] of PATCHES) if (!done.includes(id)) { fn(data); done.push(id); changed = true; }
+  if (changed) { save(); localStorage.setItem('payroll.patches', JSON.stringify(done)); }
 }
 function save() {
   try { localStorage.setItem(KEY, JSON.stringify(data)); }
@@ -97,4 +108,4 @@ export async function restore(text) {
   for (const col of new Set(listeners.map((l) => l.col))) notify(col);
 }
 
-if (!location.hash.startsWith('#r=')) load();
+if (!location.hash.startsWith('#r=')) { load(); patch(); }

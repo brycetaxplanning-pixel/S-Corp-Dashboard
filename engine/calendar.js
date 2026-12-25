@@ -1,7 +1,8 @@
 // Date helpers. All dates are ISO strings 'YYYY-MM-DD' and are handled in UTC so that
 // time zones never shift a deadline.
 
-export const PERIODS_PER_YEAR = { weekly: 52, biweekly: 26, semimonthly: 24, monthly: 12 };
+// 'adhoc' (paid when needed) is planned and withheld as monthly.
+export const PERIODS_PER_YEAR = { weekly: 52, biweekly: 26, semimonthly: 24, monthly: 12, adhoc: 12 };
 
 export function toDate(iso) {
   const [y, m, d] = iso.split('-').map(Number);
@@ -116,7 +117,7 @@ export function payDates(year, frequency, { anchor, rule = 'prev' } = {}) {
       out.push({ nominal: ymd(year, m, 15), periodStart: ymd(year, m, 1), periodEnd: ymd(year, m, 15) });
       out.push({ nominal: ymd(year, m, lastDayOfMonth(year, m)), periodStart: ymd(year, m, 16), periodEnd: ymd(year, m, lastDayOfMonth(year, m)) });
     }
-  } else if (frequency === 'monthly') {
+  } else if (frequency === 'monthly' || frequency === 'adhoc') {
     for (let m = 1; m <= 12; m++) {
       out.push({ nominal: ymd(year, m, lastDayOfMonth(year, m)), periodStart: ymd(year, m, 1), periodEnd: ymd(year, m, lastDayOfMonth(year, m)) });
     }
