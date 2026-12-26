@@ -1,8 +1,8 @@
 // Payroll dashboard for single-member S-corp clients.
 // Data lives in this page's private database (db); proof files in its asset store.
 // All tax math comes from ./engine (same code as the tested server version).
-import * as E from './engine/index.js?v=1798254390';
-import * as store from './store.js?v=1798254390';
+import * as E from './engine/index.js?v=1798254615';
+import * as store from './store.js?v=1798254615';
 
 {
 const app = document.getElementById('app');
@@ -319,6 +319,8 @@ ${cs.length ? `<div class="grid" style="margin-top:16px">${cs.map(tile).join('')
   <label>Status <select name="status"><option value="active">Active</option><option value="prospect">Prospect</option></select></label>
   <label>First payroll in this system <input type="date" name="startDate"></label>
   <label>Pay schedule <select name="payFrequency"><option value="">Choose later</option>${Object.entries(FREQ).map(([k, v]) => `<option value="${k}">${h(v)}</option>`).join('')}</select></label>
+  <label>Already an S-corp with payroll before? <select name="priorPayroll"><option value="no">No, payroll is new (RT-6 rate 2.7%)</option><option value="yes">Yes, had payroll before</option></select></label>
+  <label>If yes: Florida RT-6 rate from the RT-20 notice (%) <input name="rt6Pct" inputmode="decimal" placeholder="e.g. 1.2"></label>
   <label>Dropbox folder <input name="dropboxPath" placeholder="/Client Name"></label>
   <button class="pri">Add client</button>
 </form></details>`;
@@ -445,6 +447,7 @@ function issuesFor(c) {
     const add = (lvl, text) => out.push([lvl, text]);
     if (!c.startDate) { add('bad', 'No first payroll date, so nothing can be scheduled or projected.'); return out; }
     if (!E.PERIODS_PER_YEAR[c.payFrequency]) add('bad', 'No pay schedule, so paychecks, taxes and the projection can\'t be calculated.');
+    if (!rt6Known(c)) out.push(['warn', `RT-6 rate not confirmed. Using ${(Number(c.rt6Rate || 0.027) * 100).toFixed(2).replace(/\.?0+$/, '')}% (the new-employer rate). This client had payroll before, so Florida may have assigned its own rate: check the RT-20 rate notice and enter it here.`, 'rt6']);
     // bank statements: every month from the start through last month needs one
     const lastMonth = (() => { const d = new Date(Number(t.slice(0, 4)), Number(t.slice(5, 7)) - 2, 1); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}`; })();
     const have = new Set(Object.values(S.data.transactions).filter((x) => x.client === c.slug).map((x) => x.month));
@@ -472,10 +475,16 @@ function issuesFor(c) {
     return out.sort((a, b) => (a[0] === b[0] ? 0 : a[0] === 'bad' ? -1 : 1));
   });
 }
+// 2.7% is right for new payroll; anyone who had payroll before needs the rate from their RT-20 notice.
+function rt6Known(c) {
+  if (c.rt6Known === true) return true;
+  const prior = c.priorPayroll ?? !!c.adp2026;
+  return !prior;
+}
 function issuesTab(c) {
   const list = issuesFor(c);
   return `<section class="card"><h2>Issues <span class="muted small">only you see this</span></h2>
-${list.length ? `<ul class="plain">${list.map((x) => `<li class="chk ${x[0] === 'bad' ? 'bad' : 'wait'}"><span class="dot" aria-hidden="true"></span><span>${h(x[1])}</span></li>`).join('')}</ul>` : '<p class="big">Nothing missing. ✓</p>'}
+${list.length ? `<ul class="plain">${list.map((x) => `<li class="chk ${x[0] === 'bad' ? 'bad' : 'wait'}"><span class="dot" aria-hidden="true"></span><span>${h(x[1])}${x[2] === 'rt6' ? `<form data-act="rt6rate" class="inline"><input name="rt6Pct" inputmode="decimal" value="${(Number(c.rt6Rate || 0.027) * 100).toFixed(2).replace(/\.?0+$/, '')}" aria-label="RT-6 rate in percent"><span>%</span><button class="pri">Save rate</button></form>` : ''}</span></li>`).join('')}</ul>` : '<p class="big">Nothing missing. ✓</p>'}
 </section>`;
 }
 
@@ -920,6 +929,108 @@ function buildSummary(c, year) {
   };
 }
 const bar = (a, b, cls = '') => { const p = b > 0 ? Math.max(0, Math.min(100, (a / b) * 100)) : 0; return `<div class="bar2 ${cls}" role="img" aria-label="${Math.round(p)}% done"><i style="width:${p.toFixed(1)}%"></i></div>`; };
+// ---------- financial analysis (charts) ----------
+function analysisPanel(s) {
+  const m = (v) => money0(Number(v) || 0);
+  const ms = s.months || [];
+  const sumO = (o) => Object.values(o || {}).reduce((a, v) => a + Number(v), 0);
+  const rows = ms.map((x) => { const inc = sumO(x[1]); const exp = sumO(x[2]) + (Number(x[3]) || 0) + (Number(x[4]) || 0); return { mo: x[0], inc: r2(inc), exp: r2(exp), net: r2(inc - exp) }; });
+  const done = Math.max(1, Number(s.lastDone) || 1);
+  const past = rows.filter((r) => r.mo <= done);
+  const hasBooks = past.some((r) => r.inc || r.exp);
+  const ytd = past.reduce((a, r) => ({ inc: a.inc + r.inc, exp: a.exp + r.exp, net: a.net + r.net }), { inc: 0, exp: 0, net: 0 });
+  const cats = {};
+  for (const x of ms.filter((x) => x[0] <= done)) {
+    for (const [k, v] of Object.entries(x[2] || {})) cats[CATNAME[k] || k] = (cats[CATNAME[k] || k] || 0) + Number(v);
+    if (x[3]) cats["Owner's wages (payroll)"] = (cats["Owner's wages (payroll)"] || 0) + Number(x[3]);
+    if (x[4]) cats['Payroll taxes (company share)'] = (cats['Payroll taxes (company share)'] || 0) + Number(x[4]);
+  }
+  const catList = Object.entries(cats).filter((c) => c[1] > 0).sort((a, b) => b[1] - a[1]);
+  const out = [];
+
+  // 1. conclusions
+  if (hasBooks) {
+    const best = past.reduce((a, r) => (r.net > a.net ? r : a), past[0]);
+    const pace = (ytd.net / past.length) * 12;
+    const facts = [
+      ['On pace for', m(pace), `profit this year, at ${m(ytd.net / past.length)} a month`],
+      ['Best month', MON[best.mo - 1], `${m(best.net)} profit`],
+      ['Profit margin', ytd.inc ? `${Math.round((ytd.net / ytd.inc) * 100)}%` : '—', 'of every dollar earned is kept'],
+      ...(catList[0] ? [['Biggest expense', catList[0][0], `${m(catList[0][1])}, ${Math.round((catList[0][1] / ytd.exp) * 100)}% of expenses`]] : []),
+    ];
+    out.push(`<div class="facts">${facts.map((f) => `<div class="fact"><span>${h(f[0])}</span><b>${h(f[1])}</b><small>${h(f[2])}</small></div>`).join('')}</div>`);
+  }
+
+  // 2. income vs expenses by month (grouped bars)
+  if (hasBooks) {
+    const W = 340, H = 170, L = 38, B = 22, T = 8, pw = W - L - 6, ph = H - B - T;
+    const max = niceMax(Math.max(...rows.map((r) => Math.max(r.inc, r.exp)), 1));
+    const y = (v) => T + ph - (v / max) * ph;
+    const gw = pw / 12, bw = Math.max(3, (gw - 6) / 2);
+    let g = gridY(max, L, W - 6, y, m);
+    rows.forEach((r, i) => {
+      const x0 = L + i * gw + 3;
+      g += `<g class="hit" data-tip="${h(`${MON[r.mo - 1]}: income ${m(r.inc)}, expenses ${m(r.exp)}, profit ${m(r.net)}`)}"><rect x="${L + i * gw}" y="${T}" width="${gw}" height="${ph}" fill="transparent"/>`
+        + barPath(x0, y(r.inc), bw, T + ph, 'var(--s1)') + barPath(x0 + bw + 2, y(r.exp), bw, T + ph, 'var(--s2)') + '</g>'
+        + `<text x="${L + i * gw + gw / 2}" y="${H - 6}" text-anchor="middle" class="ax">${MON[r.mo - 1][0]}</text>`;
+    });
+    out.push(chartBox('Income vs expenses by month', legend([['Income', 'var(--s1)'], ['Expenses', 'var(--s2)']]), `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Income and expenses by month">${g}</svg>`,
+      table(['Month', 'Income', 'Expenses', 'Profit'], rows.map((r) => [MON[r.mo - 1], m(r.inc), m(r.exp), m(r.net)]))));
+  }
+
+  // 3. profit so far this year (cumulative line)
+  if (hasBooks) {
+    const W = 340, H = 160, L = 38, B = 22, T = 10, pw = W - L - 12, ph = H - B - T;
+    let run = 0; const pts = past.map((r) => { run += r.net; return { mo: r.mo, v: r2(run) }; });
+    const lo = Math.min(0, ...pts.map((p) => p.v)), hi = niceMax(Math.max(1, ...pts.map((p) => p.v)));
+    const y = (v) => T + ph - ((v - lo) / (hi - lo)) * ph, x = (mo) => L + ((mo - 1) / 11) * pw;
+    let g = gridY(hi, L, W - 6, y, m, lo);
+    g += `<path d="${pts.map((p, i) => `${i ? 'L' : 'M'}${x(p.mo).toFixed(1)},${y(p.v).toFixed(1)}`).join('')}" fill="none" stroke="var(--s3)" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>`;
+    pts.forEach((p) => { g += `<g class="hit" data-tip="${h(`End of ${MON[p.mo - 1]}: ${m(p.v)} profit so far`)}"><rect x="${x(p.mo) - pw / 22}" y="${T}" width="${pw / 11}" height="${ph}" fill="transparent"/><circle cx="${x(p.mo)}" cy="${y(p.v)}" r="4" fill="var(--s3)" stroke="var(--card)" stroke-width="2"/></g>`; });
+    const last = pts[pts.length - 1];
+    g += `<text x="${Math.min(x(last.mo), W - 40)}" y="${y(last.v) - 9}" text-anchor="middle" class="lbl">${h(m(last.v))}</text>`;
+    for (let i = 1; i <= 12; i++) g += `<text x="${x(i)}" y="${H - 6}" text-anchor="middle" class="ax">${MON[i - 1][0]}</text>`;
+    out.push(chartBox('Profit so far this year', '', `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Profit so far this year, by month">${g}</svg>`,
+      table(['Month', 'Profit so far'], pts.map((p) => [MON[p.mo - 1], m(p.v)]))));
+  }
+
+  // 4. where the profit goes (projection)
+  if (s.income && s.income.profit > 0) {
+    const wages = Number(s.income.wages) || 0, dist = Math.max(0, Number(s.income.k1) || 0);
+    const er = Math.max(0, r2(Number(s.income.profit) - wages - dist));
+    const parts = [['Wages', wages, 'var(--s1)'], ['Company payroll taxes', er, 'var(--s2)'], ['Distributions', dist, 'var(--s3)']].filter((p) => p[1] > 0);
+    const tot = parts.reduce((a, p) => a + p[1], 0);
+    out.push(chartBox(`Where ${m(tot)} of projected profit goes`, legend(parts.map((p) => [`${p[0]} ${Math.round((p[1] / tot) * 100)}%`, p[2]])),
+      `<div class="stack">${parts.map((p) => `<span class="hit" data-tip="${h(`${p[0]}: ${m(p[1])} (${Math.round((p[1] / tot) * 100)}%)`)}" style="flex:${p[1]};background:${p[2]}"></span>`).join('')}</div>`,
+      table(['Part', 'Amount', 'Share'], parts.map((p) => [p[0], m(p[1]), `${Math.round((p[1] / tot) * 100)}%`]))));
+  }
+
+  // 5. where the money goes (expenses by category, year)
+  if (catList.length) {
+    const max = catList[0][1];
+    out.push(chartBox('Where the money goes this year', '', catList.slice(0, 8).map((c) => `<div class="hbar2 hit" data-tip="${h(`${c[0]}: ${m(c[1])}`)}"><span>${h(c[0])}</span><b>${m(c[1])} · ${Math.round((c[1] / ytd.exp) * 100)}%</b><i><em style="width:${Math.max(1, (c[1] / max) * 100)}%"></em></i></div>`).join(''), ''));
+  }
+
+  if (!out.length) return '<p class="muted">Charts fill in once the bank statements or a profit estimate are in.</p>';
+  if (!hasBooks) out.push('<p class="muted small">More charts appear once the monthly bank statements are in.</p>');
+  return out.join('');
+
+  function chartBox(title, leg, body, tbl) { return `<div class="chart"><h3>${h(title)}</h3>${leg}<div class="vtip" aria-live="polite">Tap a bar or point for details</div>${body}${tbl ? `<details class="numbers"><summary>See the numbers</summary>${tbl}</details>` : ''}</div>`; }
+  function legend(items) { return `<div class="legend">${items.map((i) => `<span><i style="background:${i[1]}"></i>${h(i[0])}</span>`).join('')}</div>`; }
+  function table(head, body) { return `<table class="kv"><thead><tr>${head.map((x) => `<th>${h(x)}</th>`).join('')}</tr></thead><tbody>${body.map((r) => `<tr>${r.map((x, i) => i ? `<td>${h(x)}</td>` : `<th>${h(x)}</th>`).join('')}</tr>`).join('')}</tbody></table>`; }
+}
+function niceMax(v) { const p = 10 ** Math.floor(Math.log10(v)); const n = v / p; return (n <= 1 ? 1 : n <= 2 ? 2 : n <= 5 ? 5 : 10) * p; }
+function gridY(max, x1, x2, y, fmt, lo = 0) {
+  let g = '';
+  for (let i = 0; i <= 4; i++) { const v = lo + ((max - lo) * i) / 4; g += `<line x1="${x1}" x2="${x2}" y1="${y(v)}" y2="${y(v)}" class="grid"/><text x="${x1 - 4}" y="${y(v) + 3}" text-anchor="end" class="ax">${h(short$(v))}</text>`; }
+  return g;
+}
+function short$(v) { const a = Math.abs(v); const s = a >= 1e6 ? `${+(a / 1e6).toFixed(1)}M` : a >= 1e3 ? `${+(a / 1e3).toFixed(0)}k` : `${Math.round(a)}`; return `${v < 0 ? '−' : ''}$${s}`; }
+function barPath(x, yTop, w, base, fill) {
+  const hgt = base - yTop; if (hgt <= 0.5) return '';
+  const r = Math.min(4, w / 2, hgt);
+  return `<path d="M${x},${base}V${yTop + r}Q${x},${yTop} ${x + r},${yTop}H${x + w - r}Q${x + w},${yTop} ${x + w},${yTop + r}V${base}Z" fill="${fill}"/>`;
+}
 function booksPanels(s) {
   const m = (v) => money0(Number(v) || 0);
   const ms = s.months || [];
@@ -1017,7 +1128,9 @@ ${(() => {
 <section class="card"><h2>Books</h2>
 ${booksPanels(s)}
 </section>
-${shared ? '' : `<section class="card"><h2>Send to client</h2><p class="small">Makes a private link to this page that your client opens without logging in. The numbers ride inside the link, so send a new one each month.</p><button class="pri" data-share-summary>Send to client</button><div id="shareOut"></div></section>`}`;
+<section class="card"><h2>Financial analysis</h2>
+${analysisPanel(s)}
+</section>`;
 }
 const b64u = (bytes) => btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 const unb64u = (s) => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((s.length + 3) % 4)), (ch) => ch.charCodeAt(0));
@@ -1140,12 +1253,23 @@ const num = (v, d = null) => (v === undefined || v === '' || v === null ? d : Nu
 const curSlug = () => route().slug;
 
 const ACT = {
+  async rt6rate(fd) {
+    const c = client(curSlug());
+    const pct = parseFloat(String(fd.rt6Pct || '').replace('%', ''));
+    if (!(pct >= 0 && pct <= 5.4)) throw new Error('Enter the RT-6 rate as a percent between 0 and 5.4.');
+    await S.db.doc(`clients/${c.slug}`).update({ rt6Rate: pct / 100, rt6Known: true });
+    flash(`RT-6 rate set to ${pct}%.`);
+  },
   async addclient(fd) {
     const slug = slugify(fd.name);
     if (!slug) throw new Error('Enter a name.');
     if (S.data.clients[slug]) throw new Error('A client with that name already exists.');
-    await S.db.doc(`clients/${slug}`).set({ name: fd.name.trim(), entity: fd.entity || null, status: fd.status || 'active', startDate: fd.startDate || null, payFrequency: fd.payFrequency || null, dropboxPath: fd.dropboxPath || null, wagePct: 0.4, rt6Rate: 0.027, adp2026: false, setup: {}, est: {} });
-    flash(`${fd.name} added. Fill in the Settings tab next.`);
+    const prior = fd.priorPayroll === 'yes';
+    const pct = parseFloat(String(fd.rt6Pct || '').replace('%', ''));
+    if (prior && fd.rt6Pct && !(pct >= 0 && pct <= 5.4)) throw new Error('RT-6 rate: enter a percent between 0 and 5.4.');
+    const rateGiven = prior && pct >= 0 && pct <= 5.4 && String(fd.rt6Pct).trim() !== '';
+    await S.db.doc(`clients/${slug}`).set({ name: fd.name.trim(), entity: fd.entity || null, status: fd.status || 'active', startDate: fd.startDate || null, payFrequency: fd.payFrequency || null, dropboxPath: fd.dropboxPath || null, wagePct: 0.4, rt6Rate: rateGiven ? pct / 100 : 0.027, priorPayroll: prior, rt6Known: !prior || rateGiven, adp2026: false, depositSchedule: 'monthly', setup: {}, est: {} });
+    flash(`${fd.name} added.`);
     S.keepFlash = true; S.tab = 'setup';
     location.hash = `c-${slug}`;
   },
@@ -1383,7 +1507,10 @@ app.addEventListener('click', (e) => {
   row.querySelectorAll('[data-mpick]').forEach((x) => x.toggleAttribute('aria-current', x === mp));
   sec.querySelectorAll('.mpanel').forEach((x) => { x.hidden = x.dataset.mp !== mp.dataset.mpick; });
 });
+const showTip = (e) => { const t = e.target.closest('.hit[data-tip]'); if (!t) return; const box = t.closest('.chart')?.querySelector('.vtip'); if (box) { box.textContent = t.dataset.tip; box.classList.add('on'); } };
+app.addEventListener('pointerover', showTip);
 app.addEventListener('click', (e) => {
+  showTip(e);
   if (e.target.closest('[data-info]')) { app.querySelector('#tierInfo')?.showModal(); return; }
   const d = e.target.closest('dialog.infobox');
   if (d && e.target === d) d.close();
