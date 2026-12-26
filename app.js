@@ -1,8 +1,8 @@
 // Payroll dashboard for single-member S-corp clients.
 // Data lives in this page's private database (db); proof files in its asset store.
 // All tax math comes from ./engine (same code as the tested server version).
-import * as E from './engine/index.js?v=1798253861';
-import * as store from './store.js?v=1798253861';
+import * as E from './engine/index.js?v=1798253992';
+import * as store from './store.js?v=1798253992';
 
 {
 const app = document.getElementById('app');
@@ -886,7 +886,7 @@ function buildSummary(c, year) {
   const S2 = (rows, k) => sum(rows || [], k);
   // each tax: [label, plain-English line, projected for the year, paid so far]
   const taxes = [
-    ['Federal income tax', 'Your personal tax on everything you earn: wages and business profit.', est ? est.projectedTax : null, r2(S2(runs, 'fit') + estPaid)],
+    ['Federal income tax', 'Your personal tax on everything you earn: wages and distributions.', est ? est.projectedTax : null, r2(S2(runs, 'fit') + estPaid)],
     ['Social Security & Medicare', '15.3% of your wages: half comes out of your paycheck, half is paid by the company. Sent to the IRS together in one payment.', yearRuns ? r2(S2(yearRuns, 'ssEe') + S2(yearRuns, 'ssEr') + S2(yearRuns, 'medEe') + S2(yearRuns, 'medEr') + S2(yearRuns, 'addlMed')) : null, r2(S2(runs, 'ssEe') + S2(runs, 'ssEr') + S2(runs, 'medEe') + S2(runs, 'medEr') + S2(runs, 'addlMed'))],
     ['Federal unemployment (FUTA)', 'Paid by the company on the first $7,000 of wages.', yearRuns ? S2(yearRuns, 'futa') : null, S2(runs, 'futa')],
     ['Florida reemployment tax (RT-6)', "Florida's S-corp payroll tax, on the first $7,000 of wages.", yearRuns ? S2(yearRuns, 'rt6') : null, S2(runs, 'rt6')],
@@ -991,18 +991,18 @@ function summaryView(s, shared) {
   const paidTax = taxes.reduce((a, x) => a + Number(x[3] || 0), 0);
   return `<p class="asof">${h(s.year)} · as of ${h(fmtDate(s.asOf))}</p>
 <div class="hcards three big">
-  <div class="hc in"><span>Projected income this year</span><b>${s.income ? m(s.income.total) : '—'}</b><small>${s.income ? `Wages ${m(s.income.wages)} + business profit ${m(Math.max(0, s.income.k1))}` : 'Set the pay schedule to see this'}</small></div>
+  <div class="hc in"><span>Projected income this year</span><b>${s.income ? m(s.income.total) : '—'}</b><small>${s.income ? `Wages ${m(s.income.wages)} + distributions ${m(Math.max(0, s.income.k1))}` : 'Set the pay schedule to see this'}</small></div>
   <div class="hc tax"><span>Projected tax this year</span><b>${projTax == null ? '—' : m(projTax)}</b><small>All taxes added together</small></div>
   <div class="hc ok"><span>Tax paid so far</span><b>${m(paidTax)}</b>${projTax ? `${bar(paidTax, projTax)}<small>${Math.round((paidTax / projTax) * 100)}% of the year's tax</small>` : '<small>Across all taxes</small>'}</div>
 </div>
 ${s.est?.next && Number(s.est.next[1]) > 0 ? `<div class="callout"><span>Next thing to pay</span><b>${m(s.est.next[1])} estimated tax by ${h(fmtDate(s.est.next[0]))}</b></div>` : ''}
 <section class="card"><h2>Tax Paid Reconciliation</h2>
 <div class="taxrows">
-<div class="taxrow head"><span></span><span>This year</span><span>Paid</span><span>Left</span></div>
-${taxes.map((x) => `<div class="taxrow"><span><b>${h(x[0])}</b><small>${h(x[1])}</small></span><span>${x[2] == null ? '—' : m(x[2])}</span><span class="paid">${m(x[3])}</span><span class="left">${x[2] == null ? '—' : m(Math.max(0, Number(x[2]) - Number(x[3])))}</span></div>`).join('')}
-<div class="taxrow total"><span><b>Total</b></span><span>${projTax == null ? '—' : m(projTax)}</span><span class="paid">${m(paidTax)}</span><span class="left">${projTax == null ? '—' : m(Math.max(0, projTax - paidTax))}</span></div>
+<div class="taxrow head"><span></span><span>Projected</span><span>Paid so far</span></div>
+${taxes.map((x) => `<div class="taxrow"><span><b>${h(x[0])}</b><small>${h(x[1])}</small></span><span>${x[2] == null ? '—' : m(x[2])}</span><span class="paid">${m(x[3])}</span></div>`).join('')}
+<div class="taxrow total"><span><b>Total</b></span><span>${projTax == null ? '—' : m(projTax)}</span><span class="paid">${m(paidTax)}</span></div>
 </div>
-<p class="muted small">Federal income tax "paid" includes what's withheld from your paychecks plus any estimated payments.</p>
+<p class="muted small">Projected uses ${Math.round((Number(client(curSlug())?.wagePct) || 0.4) * 100)}% of profit as wages and the rest as distributions. Federal income tax "paid" includes what's withheld from your paychecks plus any estimated payments.</p>
 </section>
 <section class="card"><h2>Books</h2>
 ${booksPanels(s)}
