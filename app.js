@@ -1,8 +1,8 @@
 // Payroll dashboard for single-member S-corp clients.
 // Data lives in this page's private database (db); proof files in its asset store.
 // All tax math comes from ./engine (same code as the tested server version).
-import * as E from './engine/index.js?v=1798253742';
-import * as store from './store.js?v=1798253742';
+import * as E from './engine/index.js?v=1798253861';
+import * as store from './store.js?v=1798253861';
 
 {
 const app = document.getElementById('app');
@@ -417,23 +417,22 @@ function filingsChecklist(c) {
     .sort((a, b) => a.dueDate.localeCompare(b.dueDate) || types.indexOf(a.type) - types.indexOf(b.type));
   const shown = obs.filter((o) => o.status === 'done' || o.dueDate <= E.addDays(t, 410));
   const files = (list) => (list || []).map((f) => `<a href="#" data-file="${h(f.id)}">View</a>`).join(' ');
-  const row = (o) => {
-    const sub = o.status === 'done', acc = !!o.acceptedAt;
+  const row = (o, n) => {
+    const sub = o.status === 'done', acc = !!o.acceptedAt, hasProof = (o.proof || []).length > 0;
     const late = sub && o.completedAt > o.dueDate;
-    const follow = sub && !acc && o.completedAt <= E.addDays(t, -14);
-    const cls = acc ? 'ok' : follow || (!sub && o.dueDate < t) ? 'bad' : sub ? 'wait' : 'na';
-    let state;
-    if (!sub) state = '';
-    else {
-      state = `<span class="st ${late ? 'late' : 'good'}">Submitted ${h(fmtDate(o.completedAt))} · ${late ? 'Late' : 'On time'}</span> ${files(o.proof)}`;
-      state += acc ? `<br><span class="st good">Accepted ${h(fmtDate(o.acceptedAt))} ✓</span> ${files(o.acceptProof)}`
-        : `<br><span class="st ${follow ? 'late' : 'wait'}">${follow ? 'Follow up: no acceptance yet' : 'Waiting for acceptance'}</span>`;
+    const follow = sub && hasProof && !acc && o.completedAt <= E.addDays(t, -14);
+    const cls = acc || (sub && !hasProof) ? 'ok' : follow || (!sub && o.dueDate < t) ? 'bad' : sub ? 'wait' : 'na';
+    let state = '';
+    if (sub) {
+      state = `<span class="st ${late ? 'late' : 'good'}">Done ${dmy(o.completedAt)} · ${late ? 'Late' : 'On time'}</span> ${files(o.proof)}`;
+      if (acc) state += `<br><span class="st good">Accepted ${dmy(o.acceptedAt)} ✓</span> ${files(o.acceptProof)}`;
+      else if (hasProof) state += `<br><span class="st ${follow ? 'late' : 'wait'}">${follow ? 'Follow up: no acceptance yet' : 'Waiting for acceptance'}</span>`;
     }
-    return `<tr class="sched ${cls}"><td class="d">${dmy(o.dueDate)}</td><td>${h(scheduleLabel(o))}${/ADP/.test(o.note || '') ? ' <span class="muted small">(ADP files)</span>' : ''}${state ? `<div class="why">${state}</div>` : ''}</td></tr>`;
+    return `<tr class="sched ${cls}"><td class="n">${n}</td><td class="d">${dmy(o.dueDate)}</td><td>${h(scheduleLabel(o))}${/ADP/.test(o.note || '') ? ' <span class="muted small">(ADP files)</span>' : ''}${state ? `<div class="why">${state}</div>` : ''}</td><td class="t"><form data-act="toggleDone" data-k="${h(o.key)}"><button class="tog${sub ? ' on' : ''}" aria-pressed="${sub}">${sub ? 'Done' : 'Open'}</button></form></td></tr>`;
   };
   return `<section class="card"><h2>Tax schedule</h2>
 ${depositLine(c)}
-${shown.length ? `<table class="schedtab"><thead><tr><th>Date</th><th>Form</th></tr></thead><tbody>${shown.map(row).join('')}</tbody></table>` : '<p class="muted">Nothing scheduled yet. Set the pay schedule in Settings.</p>'}
+${shown.length ? `<p class="count"><b>${shown.length}</b> deadlines · <b>${shown.filter((o) => o.status === 'done').length}</b> done</p><table class="schedtab"><thead><tr><th>#</th><th>Date</th><th>Form</th><th></th></tr></thead><tbody>${shown.map((o, i) => row(o, i + 1)).join('')}</tbody></table>` : '<p class="muted">Nothing scheduled yet. Set the pay schedule in Settings.</p>'}
 </section>`;
 }
 
@@ -466,7 +465,7 @@ function issuesFor(c) {
     for (const o of obligationsFor(c)) {
       if (!['FED_DEPOSIT', 'F941', 'RT6', 'F940', 'W2W3', 'FUTA_DEPOSIT', 'EST_TAX', 'F1120S', 'F1040', 'F1099', 'FL_ANNUAL'].includes(o.type) || /ADP/.test(o.note || '')) continue;
       if (o.status !== 'done' && o.dueDate < t) add('bad', `Overdue: ${scheduleLabel(o)} was due ${fmtDate(o.dueDate)}.`);
-      else if (o.status === 'done' && !o.acceptedAt && o.completedAt <= E.addDays(t, -14) && o.type !== 'EST_TAX') add('bad', `Follow up: ${scheduleLabel(o)} submitted ${fmtDate(o.completedAt)}, no acceptance yet.`);
+      else if (o.status === 'done' && (o.proof || []).length && !o.acceptedAt && o.completedAt <= E.addDays(t, -14) && o.type !== 'EST_TAX') add('bad', `Follow up: ${scheduleLabel(o)} submitted ${fmtDate(o.completedAt)}, no acceptance yet.`);
       else if (o.status !== 'done' && o.dueDate <= E.addDays(t, 7)) add('warn', `Due this week: ${scheduleLabel(o)} by ${fmtDate(o.dueDate)}.`);
     }
     if (E.TAX_TABLES[y] && !E.TAX_TABLES[y].withholdingOfficial) add('warn', `${y} withholding uses provisional tables until the IRS releases the official ones.`);
@@ -1215,6 +1214,13 @@ const ACT = {
     const prev = S.data.obligations[o.key] || {};
     await S.db.doc(`obligations/${o.key}`).set({ ...prev, acceptedAt: todayISO(), acceptProof: [...(prev.acceptProof || []), ...(await uploadProofs(files))] });
     flash('Acceptance saved.');
+  },
+  async toggleDone(fd, files, ds) {
+    const o = findOb(ds.k);
+    if (!o) throw new Error('Item not found.');
+    const prev = S.data.obligations[o.key] || {};
+    const done = prev.status === 'done';
+    await S.db.doc(`obligations/${o.key}`).set({ ...prev, client: o.clientSlug, type: o.type, period: o.period, dueDate: o.dueDate, title: o.title, amount: o.amount ?? null, status: done ? 'not_started' : 'done', completedAt: done ? null : todayISO() });
   },
   async toggleStep(fd, files, ds) {
     const c = client(curSlug());

@@ -51,6 +51,7 @@ export function generateObligations(client, year, payruns = []) {
   for (let q = startQuarter; q <= 4; q++) {
     const sched = depositSchedule({ year, quarter: q, payruns, priorQuarterLiability: prior, lookbackTotal: client.lookbackTotal || 0, forceMonthly: client.depositSchedule === 'monthly' });
     for (const d of sched.deposits) {
+      if (client.startDate && d.period < client.startDate.slice(0, 7)) continue;
       out.push(ob(client, 'FED_DEPOSIT', d.period, d.dueDate, { amount: d.amount, note: sched.reason }));
     }
     out.push(ob(client, 'F941', `${year}-Q${q}`, form941DueDate(year, q), { amount: sched.quarterTotal, note: sched.method === 'with_return' ? 'Pay any balance with the return' : 'Monthly depositor: complete line 16' }));

@@ -55,7 +55,7 @@ export function depositSchedule({ year, quarter, payruns, priorQuarterLiability 
   }
   return {
     year, quarter, method: 'monthly', quarterTotal, months,
-    deposits: months.filter((m) => m.liability > 0).map((m) => ({ period: `${year}-${String(m.month).padStart(2, '0')}`, amount: m.liability, dueDate: m.dueDate })),
+    deposits: months.filter((m) => forceMonthly || m.liability > 0).map((m) => ({ period: `${year}-${String(m.month).padStart(2, '0')}`, amount: m.liability, dueDate: m.dueDate })),
     reason: forceMonthly ? 'Set as a monthly depositor: each month\'s tax is deposited through EFTPS by the 15th of the next month.' : `This quarter's tax ($${quarterTotal.toFixed(2)}) is $2,500 or more, so each month's tax is deposited through EFTPS by the 15th of the next month (monthly depositor, lookback under $50,000).`,
     warnings,
   };
