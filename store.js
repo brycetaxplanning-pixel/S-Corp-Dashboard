@@ -1,6 +1,6 @@
 // On-device storage for the payroll page, the same way the owner's other pages save:
 // records in localStorage, proof files in IndexedDB. Exposes the small db/assets API app.js uses.
-import { SEED } from './seed.js?v=1798242412';
+import { SEED } from './seed.js?v=1798243309';
 
 const KEY = 'payroll.data.v1';
 const listeners = [];
@@ -14,6 +14,11 @@ function load() {
 // One-time data fixes, applied once per device.
 const PATCHES = [
   ['2026-12-25-christina-adhoc', (d) => { const c = d['clients/christina-houston']; if (c && !c.payFrequency) c.payFrequency = 'adhoc'; }],
+  ['2026-12-26-schedules', (d) => {
+    const f = {'christina-houston': 'adhoc', 'allie-epstein': 'biweekly', 'jake-connelly': 'monthly', 'yanelle-suarez-davis': 'monthly', 'eytan-namiech': 'semimonthly', 'kenni-walker': 'semimonthly', 'cameron-wells': 'semimonthly'};
+    for (const [slug, freq] of Object.entries(f)) { const c = d[`clients/${slug}`]; if (c) c.payFrequency = freq; }
+    for (const [k, c] of Object.entries(d)) if (k.startsWith('clients/')) c.depositSchedule = 'monthly';
+  }],
 ];
 function patch() {
   let done = [];

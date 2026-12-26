@@ -49,7 +49,7 @@ export function generateObligations(client, year, payruns = []) {
 
   let prior = client.priorQuarterLiability ?? null;
   for (let q = startQuarter; q <= 4; q++) {
-    const sched = depositSchedule({ year, quarter: q, payruns, priorQuarterLiability: prior, lookbackTotal: client.lookbackTotal || 0 });
+    const sched = depositSchedule({ year, quarter: q, payruns, priorQuarterLiability: prior, lookbackTotal: client.lookbackTotal || 0, forceMonthly: client.depositSchedule === 'monthly' });
     for (const d of sched.deposits) {
       out.push(ob(client, 'FED_DEPOSIT', d.period, d.dueDate, { amount: d.amount, note: sched.reason }));
     }

@@ -28,7 +28,7 @@ export function monthlyDepositDueDate(year, month) {
  * @param {boolean} p.usePriorQuarterRule  allow "prior quarter under $2,500" to qualify (default true)
  * @param {number} p.lookbackTotal  liability in the lookback period (Jul 1 two years ago - Jun 30 last year)
  */
-export function depositSchedule({ year, quarter, payruns, priorQuarterLiability = null, usePriorQuarterRule = true, lookbackTotal = 0, taxOverrides }) {
+export function depositSchedule({ year, quarter, payruns, priorQuarterLiability = null, usePriorQuarterRule = true, lookbackTotal = 0, taxOverrides, forceMonthly = false }) {
   const t = getTables(year, taxOverrides);
   const inQuarter = payruns.filter((p) => yearOf(p.payDate) === year && quarterOf(p.payDate) === quarter);
   const months = [1, 2, 3].map((i) => (quarter - 1) * 3 + i).map((month) => {
@@ -43,7 +43,7 @@ export function depositSchedule({ year, quarter, payruns, priorQuarterLiability 
   const currentUnder = quarterTotal < t.depositPayWithReturnLimit;
   const priorUnder = usePriorQuarterRule && priorQuarterLiability !== null && priorQuarterLiability < t.depositPayWithReturnLimit;
   const due941 = form941DueDate(year, quarter);
-  if (currentUnder || priorUnder) {
+  if (!forceMonthly && (currentUnder || priorUnder)) {
     return {
       year, quarter, method: 'with_return', quarterTotal, months,
       deposits: quarterTotal > 0 ? [{ period: `${year}-Q${quarter}`, amount: quarterTotal, dueDate: due941 }] : [],
@@ -56,7 +56,7 @@ export function depositSchedule({ year, quarter, payruns, priorQuarterLiability 
   return {
     year, quarter, method: 'monthly', quarterTotal, months,
     deposits: months.filter((m) => m.liability > 0).map((m) => ({ period: `${year}-${String(m.month).padStart(2, '0')}`, amount: m.liability, dueDate: m.dueDate })),
-    reason: `This quarter's tax ($${quarterTotal.toFixed(2)}) is $2,500 or more, so each month's tax is deposited through EFTPS by the 15th of the next month (monthly depositor, lookback under $50,000).`,
+    reason: forceMonthly ? 'Set as a monthly depositor: each month\'s tax is deposited through EFTPS by the 15th of the next month.' : `This quarter's tax ($${quarterTotal.toFixed(2)}) is $2,500 or more, so each month's tax is deposited through EFTPS by the 15th of the next month (monthly depositor, lookback under $50,000).`,
     warnings,
   };
 }

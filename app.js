@@ -1,8 +1,8 @@
 // Payroll dashboard for single-member S-corp clients.
 // Data lives in this page's private database (db); proof files in its asset store.
 // All tax math comes from ./engine (same code as the tested server version).
-import * as E from './engine/index.js?v=1798242412';
-import * as store from './store.js?v=1798242412';
+import * as E from './engine/index.js?v=1798243309';
+import * as store from './store.js?v=1798243309';
 
 {
 const app = document.getElementById('app');
@@ -380,6 +380,7 @@ function depositTier(c) {
   const y = summaryYear(c);
   if (!E.TAX_TABLES[y]) return ['unknown', 'Not known yet', `No ${y} tax tables loaded.`];
   if (!E.PERIODS_PER_YEAR[c.payFrequency]) return ['unknown', 'Not known yet', 'Needs a pay schedule.'];
+  if (c.depositSchedule === 'monthly' && (c.lookbackTotal || 0) <= 50000) return ['monthly', 'Monthly', 'Each month\'s payroll taxes are due by the 15th of the next month.'];
   const { plan, yearRuns } = planFor(c, y);
   const annual = sum(yearRuns, 'liability941');
   if (!(plan.projectedProfit > 0) || !(annual > 0)) return ['unknown', 'Not known yet', 'Needs a profit estimate (Calculator) or bank statements to project wages.'];

@@ -10,9 +10,10 @@ export const SEED = {
   "entity": "Holy Glow Studio Inc",
   "status": "active",
   "startDate": "2027-01-01",
-  "payFrequency": null,
+  "payFrequency": "adhoc",
   "adp2026": true,
-  "priorQuarterLiability": null
+  "priorQuarterLiability": null,
+  "depositSchedule": "monthly"
  },
  "clients/allie-epstein": {
   "wagePct": 0.4,
@@ -38,9 +39,10 @@ export const SEED = {
   "entity": "Allie Epstein LLC",
   "status": "active",
   "startDate": "2027-01-01",
-  "payFrequency": null,
+  "payFrequency": "biweekly",
   "adp2026": true,
-  "priorQuarterLiability": null
+  "priorQuarterLiability": null,
+  "depositSchedule": "monthly"
  },
  "clients/jake-connelly": {
   "wagePct": 0.4,
@@ -75,7 +77,8 @@ export const SEED = {
   "startDate": "2027-01-01",
   "payFrequency": "monthly",
   "adp2026": true,
-  "priorQuarterLiability": null
+  "priorQuarterLiability": null,
+  "depositSchedule": "monthly"
  },
  "clients/yanelle-suarez-davis": {
   "wagePct": 0.4,
@@ -103,7 +106,8 @@ export const SEED = {
   "startDate": "2027-01-01",
   "payFrequency": "monthly",
   "adp2026": true,
-  "priorQuarterLiability": null
+  "priorQuarterLiability": null,
+  "depositSchedule": "monthly"
  },
  "clients/eytan-namiech": {
   "wagePct": 0.4,
@@ -114,9 +118,10 @@ export const SEED = {
   "entity": "Eytan Namiech LLC",
   "status": "active",
   "startDate": "2027-01-01",
-  "payFrequency": null,
+  "payFrequency": "semimonthly",
   "adp2026": true,
-  "priorQuarterLiability": null
+  "priorQuarterLiability": null,
+  "depositSchedule": "monthly"
  },
  "clients/kenni-walker": {
   "wagePct": 0.4,
@@ -135,9 +140,10 @@ export const SEED = {
   "entity": "Built SoFlo Design and Construction Services LLC",
   "status": "active",
   "startDate": "2027-01-01",
-  "payFrequency": null,
+  "payFrequency": "semimonthly",
   "adp2026": false,
-  "priorQuarterLiability": 0
+  "priorQuarterLiability": 0,
+  "depositSchedule": "monthly"
  },
  "clients/cameron-wells": {
   "wagePct": 0.4,
@@ -156,9 +162,10 @@ export const SEED = {
   "entity": "OFFSZN Marketing Group LLC",
   "status": "active",
   "startDate": "2027-01-01",
-  "payFrequency": null,
+  "payFrequency": "semimonthly",
   "adp2026": false,
-  "priorQuarterLiability": 0
+  "priorQuarterLiability": 0,
+  "depositSchedule": "monthly"
  },
  "clients/kaleb-addisu": {
   "wagePct": 0.4,
@@ -170,7 +177,8 @@ export const SEED = {
   "status": "prospect",
   "startDate": null,
   "payFrequency": null,
-  "adp2026": false
+  "adp2026": false,
+  "depositSchedule": "monthly"
  },
  "clients/zay": {
   "wagePct": 0.4,
@@ -182,6 +190,7 @@ export const SEED = {
   "status": "prospect",
   "startDate": null,
   "payFrequency": null,
-  "adp2026": false
+  "adp2026": false,
+  "depositSchedule": "monthly"
  }
 };
