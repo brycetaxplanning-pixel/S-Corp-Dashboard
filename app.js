@@ -1,8 +1,8 @@
 // Payroll dashboard for single-member S-corp clients.
 // Data lives in this page's private database (db); proof files in its asset store.
 // All tax math comes from ./engine (same code as the tested server version).
-import * as E from './engine/index.js?v=1798255056';
-import * as store from './store.js?v=1798255056';
+import * as E from './engine/index.js?v=1798255132';
+import * as store from './store.js?v=1798255132';
 
 {
 const app = document.getElementById('app');
@@ -696,7 +696,7 @@ function calcTab(c, year, years) {
   const cs = S.calc && S.calc.slug === c.slug ? S.calc : { slug: c.slug, mode: 'gross', amount: plan.perPaycheck || '', profit: defProfit };
   const head = `${yearBar(years, year)}<section class="card"><h2>Payroll calculator <span class="muted small">only you see this</span></h2>
 <form data-act="calc" class="calcform">
-  <div class="modes" role="radiogroup">${[['gross', 'Gross wages'], ['total', 'Total out of the business account']].map(([k, l]) => `<label class="mode"><input type="radio" name="mode" value="${k}"${cs.mode === k ? ' checked' : ''}> ${l}</label>`).join('')}</div>
+  <div class="calcmodes" role="radiogroup">${[['gross', 'Gross wages'], ['total', 'Total out of the business account']].map(([k, l]) => `<label class="mode"><input type="radio" name="mode" value="${k}"${cs.mode === k ? ' checked' : ''}> ${l}</label>`).join('')}</div>
   <label>Amount for this paycheck <input type="number" step="0.01" min="0" name="gross" value="${h(cs.amount)}" inputmode="decimal"></label>
   <label>Business profit for the year (before owner's wages) <input type="number" step="100" min="0" name="profit" value="${h(cs.profit)}" inputmode="decimal"></label>
   <button class="pri">Calculate</button>
