@@ -1,8 +1,8 @@
 // Payroll dashboard for single-member S-corp clients.
 // Data lives in this page's private database (db); proof files in its asset store.
 // All tax math comes from ./engine (same code as the tested server version).
-import * as E from './engine/index.js?v=1798254615';
-import * as store from './store.js?v=1798254615';
+import * as E from './engine/index.js?v=1798255056';
+import * as store from './store.js?v=1798255056';
 
 {
 const app = document.getElementById('app');
@@ -689,82 +689,84 @@ ${payments.length ? `<ul class="plain">${payments.map((p) => `<li>${h(fmtDate(p.
 
 // ---------- calculator ----------
 function calcTab(c, year, years) {
-  if (!years.length) return `<section class="card"><h2>Calculator</h2><p class="muted">Set the client to active with a first payroll date on the Settings tab.</p></section>`;
-  const { plan, nextDate, dates } = planFor(c, year);
-  const freq = c.payFrequency;
-  const periods = E.PERIODS_PER_YEAR[freq];
-  const cs = S.calc && S.calc.slug === c.slug ? S.calc : { slug: c.slug, gross: plan.perPaycheck || '', profit: c.manualProfit ?? plan.projectedProfit ?? '', extra: '1' };
-  const est = estimatedTax(c, year);
-  let out = '';
-  if (!periods) out = '<p class="flash warn">Choose a pay schedule on the Settings tab first. The calculator needs to know how many paychecks a year.</p>';
-  else {
-    try {
-      const gross = Number(cs.gross) || 0;
-      const payDate = nextDate?.payDate || dates[dates.length - 1]?.payDate || `${year}-12-31`;
-      const p = previewPaycheck(c, payDate, gross);
-      const extra = cs.extra === '1' && est?.extraWithholdingPerPaycheck ? est.extraWithholdingPerPaycheck : 0;
-      const fitTotal = r2(p.fit + extra);
-      const toOwner = r2(p.net - extra);
-      const eftps = r2(p.liability941 + extra);
-      out = `<div class="grid2">
-<table class="kv"><caption class="muted small" style="text-align:left">Owner's paycheck</caption><tbody>
-<tr><th>Gross wages</th><td>${money(p.gross)}</td></tr>
-<tr><th>Federal income tax (IRS tables)</th><td>−${money(p.fit)}</td></tr>
-${extra ? `<tr><th>Extra federal tax to cover the full year</th><td>−${money(extra)}</td></tr>` : ''}
-<tr><th>Social Security (6.2%)</th><td>−${money(p.ssEe)}</td></tr>
-<tr><th>Medicare (1.45%)</th><td>−${money(p.medEe)}</td></tr>
-${p.addlMed ? `<tr><th>Additional Medicare (0.9%)</th><td>−${money(p.addlMed)}</td></tr>` : ''}
-<tr class="total"><th>Deposit into the owner's bank account</th><td>${money(toOwner)}</td></tr>
-</tbody></table>
-<table class="kv"><caption class="muted small" style="text-align:left">Company pays</caption><tbody>
-<tr><th>Employer Social Security (6.2%)</th><td>${money(p.ssEr)}</td></tr>
-<tr><th>Employer Medicare (1.45%)</th><td>${money(p.medEr)}</td></tr>
-<tr><th>Federal unemployment, FUTA (0.6%)</th><td>${money(p.futa)}</td></tr>
-<tr><th>Florida reemployment tax, RT-6 (${h((p.rt6Rate * 100).toFixed(2))}%)</th><td>${money(p.rt6)}</td></tr>
-<tr class="total"><th>Total cost to the company</th><td>${money(p.totalCost)}</td></tr>
-</tbody></table></div>
-<table class="kv" style="margin-top:10px"><caption class="muted small" style="text-align:left">Where the money goes</caption><tbody>
-<tr><th>To the owner's bank account</th><td>${money(toOwner)}</td></tr>
-<tr><th>To the IRS through EFTPS (federal tax + both halves of Social Security and Medicare)</th><td>${money(eftps)}</td></tr>
-<tr><th>FUTA (paid with the 940 unless it tops $500)</th><td>${money(p.futa)}</td></tr>
-<tr><th>To Florida DOR with the quarterly RT-6</th><td>${money(p.rt6)}</td></tr>
-<tr class="total"><th>Total out of the business account</th><td>${money(r2(toOwner + eftps + p.futa + p.rt6))}</td></tr>
-</tbody></table>
-${p.ssEe < r2(p.gross * 0.062) ? '<p class="muted small">Social Security stops for the year at the wage base, so it is lower on this check.</p>' : ''}
-${p.futa < r2(p.gross * 0.006) || p.rt6 < r2(p.gross * p.rt6Rate) ? '<p class="muted small">FUTA and RT-6 only apply to the first $7,000 of wages each year, so they are lower or zero on later checks.</p>' : ''}
-${p.provisionalTables ? '<p class="muted small">2027 withholding uses provisional tables built from the 2027 brackets until the IRS releases the official ones.</p>' : ''}`;
-    } catch (e) { out = `<p class="flash err">${h(e.message)}</p>`; }
-  }
-  const yearBlock = est ? `<section class="card"><h2>Full-year federal income tax, ${year}</h2>
-<table class="kv"><tbody>
-<tr><th>Wages for the year (${Math.round(plan.wagePct * 100)}% of profit)</th><td>${money0(est.wages)}</td></tr>
-<tr><th>K-1 profit (distributions side)</th><td>${money0(est.k1)}</td></tr>
-${Number(c.est?.otherIncome) ? `<tr><th>Other household income</th><td>${money0(c.est.otherIncome)}</td></tr>` : ''}
-<tr><th>Total income (AGI)</th><td>${money0(est.projection.agi)}</td></tr>
-<tr><th>Standard deduction</th><td>−${money0(est.projection.standardDeduction)}</td></tr>
-<tr><th>QBI deduction (20% of K-1)</th><td>−${money0(est.projection.qbiDeduction)}</td></tr>
-<tr><th>Taxable income</th><td>${money0(est.projection.taxable)}</td></tr>
-${bracketRows(year, est.projection.taxable, (c.est?.filingStatus || 'single'))}
-<tr class="total"><th>Federal income tax for the year</th><td>${money0(est.projectedTax)}</td></tr>
-<tr><th>Withheld from paychecks (IRS tables, full year)</th><td>${money0(est.withholdingAnnual)}</td></tr>
-<tr><th>Required to avoid a penalty (${h(est.method)})</th><td>${money0(est.requiredAnnual)}</td></tr>
-</tbody></table>
-<p>${est.extraWithholdingPerPaycheck ? `To cover the rest through payroll, withhold an extra <b>${money(est.extraWithholdingPerPaycheck)}</b> per paycheck (W-4 Step 4c), or pay 1040-ES estimates instead.` : 'Paycheck withholding already covers what is required for the year.'}</p>
-${est.projection.flags.map((f) => `<p class="flash warn small">${h(f)}</p>`).join('')}
-<p class="muted small">Enter last year's tax and AGI on the Estimated tax tab to use the safe harbor, which is often lower.</p>
-</section>` : '';
-  return `${yearBar(years, year)}
-<section class="card"><h2>Paycheck calculator</h2>
-<form data-act="calc" class="row">
-  <label>Gross pay per paycheck <input type="number" step="0.01" min="0" name="gross" value="${h(cs.gross)}" class="short" inputmode="decimal"></label>
-  <label>Profit for the year <input type="number" step="100" name="profit" value="${h(cs.profit)}" class="short" inputmode="decimal"></label>
-  <label class="check"><input type="checkbox" name="extra" value="1"${cs.extra === '1' ? ' checked' : ''}> Include extra withholding for the full-year tax</label>
+  if (!years.length) return `<section class="card"><h2>Calculator</h2><p class="muted">This client needs to be active with a first payroll date.</p></section>`;
+  const { plan, saved, nextDate, dates } = planFor(c, year);
+  const periods = E.PERIODS_PER_YEAR[c.payFrequency];
+  const defProfit = c.manualProfit ?? plan.projectedProfit ?? '';
+  const cs = S.calc && S.calc.slug === c.slug ? S.calc : { slug: c.slug, mode: 'gross', amount: plan.perPaycheck || '', profit: defProfit };
+  const head = `${yearBar(years, year)}<section class="card"><h2>Payroll calculator <span class="muted small">only you see this</span></h2>
+<form data-act="calc" class="calcform">
+  <div class="modes" role="radiogroup">${[['gross', 'Gross wages'], ['total', 'Total out of the business account']].map(([k, l]) => `<label class="mode"><input type="radio" name="mode" value="${k}"${cs.mode === k ? ' checked' : ''}> ${l}</label>`).join('')}</div>
+  <label>Amount for this paycheck <input type="number" step="0.01" min="0" name="gross" value="${h(cs.amount)}" inputmode="decimal"></label>
+  <label>Business profit for the year (before owner's wages) <input type="number" step="100" min="0" name="profit" value="${h(cs.profit)}" inputmode="decimal"></label>
   <button class="pri">Calculate</button>
 </form>
-<p class="muted small">${h(FREQ[freq] || 'No pay schedule')} · ${periods || 0} paychecks a year. Changing the profit here updates the client's wage plan.</p>
-${out}
+<p class="muted small">${h(FREQ[c.payFrequency] || 'No pay schedule')} · ${periods || 0} paychecks a year · RT-6 ${(Number(c.rt6Rate ?? 0.027) * 100).toFixed(2).replace(/\.?0+$/, '')}%${rt6Known(c) ? '' : ' (not confirmed: see Issues)'}</p>`;
+  if (!periods) return `${head}<p class="flash warn">This client needs a pay schedule first.</p></section>`;
+  let r;
+  try {
+    const payDate = nextDate?.payDate || dates[dates.length - 1]?.payDate || `${year}-12-31`;
+    const before = saved.filter((p) => p.payDate < payDate);
+    const est = c.est || {};
+    const fs = est.filingStatus || (c.w4?.filingStatus === 'mfj' ? 'mfj' : c.w4?.filingStatus === 'hoh' ? 'hoh' : 'single');
+    r = E.payrollCalc({
+      year, mode: cs.mode === 'total' ? 'total' : 'gross', amount: Number(cs.amount) || 0, periodsPerYear: periods, w4: c.w4,
+      ytd: E.ytdFrom(saved, year, payDate), fitWithheldYtd: before.reduce((a, p) => a + (Number(p.fit) || 0), 0),
+      paychecksLeft: Math.max(1, dates.filter((d) => d.payDate >= payDate).length), profit: Number(cs.profit) || 0,
+      rt6Rate: c.rt6Rate, filingStatus: fs, otherIncome: Number(est.otherIncome) || 0, credits: Number(est.credits) || 0,
+    });
+    r.payDate = payDate;
+  } catch (e) { return `${head}<p class="flash err">${h(e.message)}</p></section>`; }
+  const e = r.employee, er = r.employer, p = r.pay, yr = r.year_;
+  const row = (l, v, cls = '') => `<tr${cls ? ` class="${cls}"` : ''}><th>${l}</th><td>${v}</td></tr>`;
+  return `${head}
+<div class="hcards three big">
+  <div class="hc out"><span>Take out of the business account</span><b>${money(p.total)}</b><small>Paycheck ${h(fmtDate(r.payDate))} · ${r.paychecksLeft} left this year</small></div>
+</div>
+<table class="kv calcres"><caption>Where it goes</caption><tbody>
+${row("To the owner's bank account (net pay)", money(p.toOwner))}
+${row('To the IRS through EFTPS', money(p.toIrs))}
+${row('To Florida with the quarterly RT-6', money(p.toFlorida))}
+${row('FUTA (paid with the 940)', money(p.futa))}
+${row('Total', money(p.total), 'total')}
+</tbody></table>
+${r.leftover > 0 ? `<p class="muted small">${money(r.leftover)} of the amount entered is left over because taxes round to the cent.</p>` : ''}
+<div class="grid2">
+<table class="kv calcres"><caption>Owner's paycheck</caption><tbody>
+${row('Gross wages', money(r.gross))}
+${row('Federal income tax withheld', `−${money(e.fit)}`)}
+${row('Social Security (6.2%)', `−${money(e.ssEe)}`)}
+${row('Medicare (1.45%)', `−${money(e.medEe)}`)}
+${e.addlMed ? row('Additional Medicare (0.9%)', `−${money(e.addlMed)}`) : ''}
+${row('Net pay', money(e.net), 'total')}
+</tbody></table>
+<table class="kv calcres"><caption>Company's share of taxes</caption><tbody>
+${row('Social Security (6.2%)', money(er.ssEr))}
+${row('Medicare (1.45%)', money(er.medEr))}
+${row('FUTA (0.6%, first $7,000)', money(er.futa))}
+${row(`RT-6 (${(er.rt6Rate * 100).toFixed(2).replace(/\.?0+$/, '')}%, first $7,000)`, money(er.rt6))}
+${row('Total', money(er.total), 'total')}
+</tbody></table>
+</div>
+<div class="callout"><span>Federal income tax withholding</span><b>${money(e.fit)} this paycheck</b><small>${e.fitExtra > 0 ? `IRS table amount for the W-4 is ${money(e.fitTable)}. Put an extra <b>${money(e.fitExtra)}</b> per paycheck on the owner's W-4, Step 4(c), so the whole year's tax is covered through payroll.` : `This is the IRS table amount for the owner's W-4, and it already covers the projected tax.`}${yr.shortThisCheck > 0 ? ` This paycheck is too small to withhold the full ${money(yr.perCheckTarget)}; ${money(yr.shortThisCheck)} still needs to be covered.` : ''}</small></div>
 </section>
-${yearBlock}`;
+<section class="card"><h2>Full-year federal income tax, ${year}</h2>
+<table class="kv"><tbody>
+${row(`Wages for the year (this paycheck × ${r.paychecksLeft}${yr.wages > r.gross * r.paychecksLeft + 0.01 ? ' + paid so far' : ''})`, money0(yr.wages))}
+${row('Distributions (K-1 profit after wages and company payroll taxes)', money0(yr.k1))}
+${row('Total income (AGI)', money0(yr.agi))}
+${row('Standard deduction', `−${money0(yr.standardDeduction)}`)}
+${row('QBI deduction (20% of K-1)', `−${money0(yr.qbi)}`)}
+${row('Taxable income', money0(yr.taxable))}
+${bracketRows(year, yr.taxable, (c.est?.filingStatus || 'single'))}
+${row('Federal income tax for the year', money0(yr.tax), 'total')}
+${row('Already withheld this year', money0(yr.withheldBefore))}
+${row(`Still to withhold, over ${r.paychecksLeft} paycheck${r.paychecksLeft > 1 ? 's' : ''}`, money0(yr.stillOwed))}
+</tbody></table>
+${yr.flags.map((f) => `<p class="flash warn small">${h(f)}</p>`).join('')}
+${r.provisionalTables ? '<p class="muted small">The IRS table amount uses provisional 2027 tables until the official Pub 15-T is out. The full-year tax uses the official 2027 brackets.</p>' : ''}
+<p class="muted small">Assumes this paycheck repeats for the rest of the year, ${h({ single: 'single', mfj: 'married filing jointly', hoh: 'head of household', mfs: 'married filing separately' }[c.est?.filingStatus || 'single'] || 'single')} filing status, the standard deduction, no credits and no income besides this S-corp unless entered.</p>
+</section>`;
 }
 function bracketRows(year, taxable, fs) {
   const t = E.TAX_TABLES[year];
@@ -1293,7 +1295,7 @@ const ACT = {
   },
   async calc(fd) {
     const slug = curSlug();
-    S.calc = { slug, gross: fd.gross, profit: fd.profit, extra: fd.extra === '1' ? '1' : '0' };
+    S.calc = { slug, mode: fd.mode === 'total' ? 'total' : 'gross', amount: fd.gross, profit: fd.profit };
     const c = client(slug);
     const prof = fd.profit === '' ? null : Number(fd.profit);
     if (prof !== (c.manualProfit ?? null) && Number.isFinite(prof ?? 0)) {

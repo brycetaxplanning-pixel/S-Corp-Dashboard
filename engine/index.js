@@ -40,3 +40,4 @@ export function simulateYear({ client, year, savedPayruns = [], annualTarget }) 
   });
   return all;
 }
+export * from './calculator.js';
