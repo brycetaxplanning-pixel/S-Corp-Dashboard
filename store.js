@@ -1,6 +1,6 @@
 // On-device storage for the payroll page, the same way the owner's other pages save:
 // records in localStorage, proof files in IndexedDB. Exposes the small db/assets API app.js uses.
-import { SEED } from './seed.js?v=1798255132';
+import { SEED } from './seed.js?v=1798256810';
 
 const KEY = 'payroll.data.v1';
 const listeners = [];
@@ -105,6 +105,17 @@ export async function backup() {
 export async function restore(text) {
   const j = JSON.parse(text);
   if (j.app !== 'payroll' || !j.data) throw new Error('That is not a payroll backup file.');
+  if (j.kind === 'merge') {
+    // Bank data import: adds to what's on this phone. A transaction already here (and any category you set) is kept.
+    let added = 0;
+    for (const [k, v] of Object.entries(j.data)) {
+      if (k.startsWith('transactions/')) { if (!(k in data)) { data[k] = v; added++; } }
+      else data[k] = data[k] && typeof data[k] === 'object' ? { ...data[k], ...v } : v;
+    }
+    save();
+    for (const col of new Set(listeners.map((l) => l.col))) notify(col);
+    return { merged: true, added };
+  }
   for (const [k, url] of Object.entries(j.files || {})) {
     const blob = await (await fetch(url)).blob();
     await tx('readwrite', (s) => s.put(blob, k));

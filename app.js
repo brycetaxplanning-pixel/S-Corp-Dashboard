@@ -1,8 +1,8 @@
 // Payroll dashboard for single-member S-corp clients.
 // Data lives in this page's private database (db); proof files in its asset store.
 // All tax math comes from ./engine (same code as the tested server version).
-import * as E from './engine/index.js?v=1798255132';
-import * as store from './store.js?v=1798255132';
+import * as E from './engine/index.js?v=1798256810';
+import * as store from './store.js?v=1798256810';
 
 {
 const app = document.getElementById('app');
@@ -309,8 +309,8 @@ ${cs.length ? `<div class="grid" style="margin-top:16px">${cs.map(tile).join('')
 <details class="card"><summary>Backup and restore</summary>
 <p class="small">Everything saves on this phone. Always open the page from the home-screen icon, and download a backup now and then (save it to Dropbox).</p>
 <div class="row"><button data-backup="1">Download backup</button></div>
-<form data-act="restore" class="row"><label>Restore a backup or load the client list <input type="file" name="file" accept=".json,application/json" required></label><button>Restore</button></form>
-<p class="muted small">Restoring replaces what's on this phone with the file's contents.</p>
+<form data-act="restore" class="row"><label>Restore a backup, or load a bank data file <input type="file" name="file" accept=".json,application/json" required></label><button>Restore</button></form>
+<p class="muted small">A backup replaces what's on this phone. A bank data file only adds transactions and month-end balances.</p>
 </details>
 <details class="card"><summary>Add a client</summary>
 <form data-act="addclient" class="gform">
@@ -351,7 +351,7 @@ function clientView(slug) {
   let body = '';
   if (!TABS.some((x) => x[0] === S.tab)) S.tab = 'setup';
   if (S.tab === 'schedule') body = filingsChecklist(c) || '<section class="card"><h2>Tax schedule</h2><p class="muted">Nothing scheduled yet.</p></section>';
-  else if (S.tab === 'summary') body = summaryView(buildSummary(c, summaryYear(c)), false);
+  else if (S.tab === 'summary') { const fy = finYears(c); const sy = S.year && fy.includes(S.year) ? S.year : finDefault(c, fy); body = yearBar(fy, sy) + summaryView(buildSummary(c, sy), false); }
   else if (S.tab === 'calc') body = calcTab(c, year, years);
   else if (S.tab === 'issues') body = issuesTab(c);
   else body = setupTab(c);
@@ -444,7 +444,7 @@ function issuesFor(c) {
     const out = [];
     const t = todayISO();
     if (c.status !== 'active') return out;
-    const add = (lvl, text) => out.push([lvl, text]);
+    const add = (lvl, text, tag) => out.push(tag ? [lvl, text, tag] : [lvl, text]);
     if (!c.startDate) { add('bad', 'No first payroll date, so nothing can be scheduled or projected.'); return out; }
     if (!E.PERIODS_PER_YEAR[c.payFrequency]) add('bad', 'No pay schedule, so paychecks, taxes and the projection can\'t be calculated.');
     if (!rt6Known(c)) out.push(['warn', `RT-6 rate not confirmed. Using ${(Number(c.rt6Rate || 0.027) * 100).toFixed(2).replace(/\.?0+$/, '')}% (the new-employer rate). This client had payroll before, so Florida may have assigned its own rate: check the RT-20 rate notice and enter it here.`, 'rt6']);
@@ -461,7 +461,7 @@ function issuesFor(c) {
     const qs = Object.values(S.data.transactions).filter((x) => x.client === c.slug && x.question && !x.answer).length;
     if (qs) add('warn', `${qs} bank transaction${qs > 1 ? 's' : ''} waiting on an answer from the client.`);
     const unc = Object.values(S.data.transactions).filter((x) => x.client === c.slug && (!x.category || x.category === 'uncategorized')).length;
-    if (unc) add('warn', `${unc} bank transaction${unc > 1 ? 's' : ''} not categorized yet.`);
+    if (unc) add('warn', `${unc} bank transaction${unc > 1 ? 's' : ''} not categorized yet. Pick a category below; they count toward profit once labeled.`, 'unc');
     const est = c.est || {};
     const open = setupFor(c).filter((x) => x.status !== 'done' && x.status !== 'not_needed');
     if (open.length && c.startDate <= E.addDays(t, 30)) add(c.startDate <= t ? 'bad' : 'warn', `${open.length} setup step${open.length > 1 ? 's' : ''} still open and payroll starts ${fmtDate(c.startDate)}: ${open.map((x) => x.label).join(', ')}.`);
@@ -481,10 +481,17 @@ function rt6Known(c) {
   const prior = c.priorPayroll ?? !!c.adp2026;
   return !prior;
 }
+const dmyFmt = (iso) => `${iso.slice(5, 7)}/${iso.slice(8, 10)}/${iso.slice(0, 4)}`;
+function uncList(c) {
+  const rows = Object.values(S.data.transactions).filter((x) => x.client === c.slug && (!x.category || x.category === 'uncategorized')).sort(byDate).slice(0, 60);
+  return `<div class="unclist">${rows.map((t) => `<form data-act="txedit" data-id="${h(t._id)}" class="uncrow">
+  <span class="ud">${h(dmyFmt(t.date))}</span><b class="ua">${money(t.amount)}</b><span class="ux">${h(t.description)}</span>
+  <select name="category" data-autosave aria-label="Category for ${h(t.description)}">${E.CATEGORIES.map((k) => `<option value="${k.code}"${k.code === 'uncategorized' ? ' selected' : ''}>${h(k.name)}</option>`).join('')}</select></form>`).join('')}</div>`;
+}
 function issuesTab(c) {
   const list = issuesFor(c);
   return `<section class="card"><h2>Issues <span class="muted small">only you see this</span></h2>
-${list.length ? `<ul class="plain">${list.map((x) => `<li class="chk ${x[0] === 'bad' ? 'bad' : 'wait'}"><span class="dot" aria-hidden="true"></span><span>${h(x[1])}${x[2] === 'rt6' ? `<form data-act="rt6rate" class="inline"><input name="rt6Pct" inputmode="decimal" value="${(Number(c.rt6Rate || 0.027) * 100).toFixed(2).replace(/\.?0+$/, '')}" aria-label="RT-6 rate in percent"><span>%</span><button class="pri">Save rate</button></form>` : ''}</span></li>`).join('')}</ul>` : '<p class="big">Nothing missing. ✓</p>'}
+${list.length ? `<ul class="plain">${list.map((x) => `<li class="chk ${x[0] === 'bad' ? 'bad' : 'wait'}"><span class="dot" aria-hidden="true"></span><span>${h(x[1])}${x[2] === 'unc' ? uncList(c) : ''}${x[2] === 'rt6' ? `<form data-act="rt6rate" class="inline"><input name="rt6Pct" inputmode="decimal" value="${(Number(c.rt6Rate || 0.027) * 100).toFixed(2).replace(/\.?0+$/, '')}" aria-label="RT-6 rate in percent"><span>%</span><button class="pri">Save rate</button></form>` : ''}</span></li>`).join('')}</ul>` : '<p class="big">Nothing missing. ✓</p>'}
 </section>`;
 }
 
@@ -696,7 +703,7 @@ function calcTab(c, year, years) {
   const cs = S.calc && S.calc.slug === c.slug ? S.calc : { slug: c.slug, mode: 'gross', amount: plan.perPaycheck || '', profit: defProfit };
   const head = `${yearBar(years, year)}<section class="card"><h2>Payroll calculator <span class="muted small">only you see this</span></h2>
 <form data-act="calc" class="calcform">
-  <div class="calcmodes" role="radiogroup">${[['gross', 'Gross wages'], ['total', 'Total out of the business account']].map(([k, l]) => `<label class="mode"><input type="radio" name="mode" value="${k}"${cs.mode === k ? ' checked' : ''}> ${l}</label>`).join('')}</div>
+  <div class="calcmodes" role="radiogroup">${[['gross', 'Gross wages'], ['total', 'Total cash needed']].map(([k, l]) => `<label class="mode"><input type="radio" name="mode" value="${k}"${cs.mode === k ? ' checked' : ''}> ${l}</label>`).join('')}</div>
   <label>Amount for this paycheck <input type="number" step="0.01" min="0" name="gross" value="${h(cs.amount)}" inputmode="decimal"></label>
   <label>Business profit for the year (before owner's wages) <input type="number" step="100" min="0" name="profit" value="${h(cs.profit)}" inputmode="decimal"></label>
   <button class="pri">Calculate</button>
@@ -881,6 +888,17 @@ function summaryYear(c) {
   const ty = Number(todayISO().slice(0, 4));
   return years.includes(ty) ? ty : years.find((y) => y > ty) || years[years.length - 1] || ty;
 }
+// Years the Financials tab can show: payroll years plus any year with bank transactions.
+function finYears(c) {
+  const ys = new Set(yearsFor(c));
+  for (const t of Object.values(S.data.transactions)) if (t.client === c.slug && t.month) ys.add(Number(String(t.month).slice(0, 4)));
+  return [...ys].filter(Boolean).sort((a, b) => a - b);
+}
+function finDefault(c, fy) {
+  const y = summaryYear(c);
+  if (txFor(c.slug, y).length || !fy.some((x) => txFor(c.slug, x).length)) return y;
+  return [...fy].reverse().find((x) => txFor(c.slug, x).length);
+}
 function buildSummary(c, year) {
   const runs = payrunsFor(c.slug, year);
   const tx = txFor(c.slug, year);
@@ -902,7 +920,10 @@ function buildSummary(c, year) {
     ['Federal unemployment (FUTA)', 'Paid by the company on the first $7,000 of wages.', yearRuns ? S2(yearRuns, 'futa') : null, S2(runs, 'futa')],
     ['Florida reemployment tax (RT-6)', "Florida's S-corp payroll tax, on the first $7,000 of wages.", yearRuns ? S2(yearRuns, 'rt6') : null, S2(runs, 'rt6')],
   ];
-  const lastDone = t.slice(0, 4) > String(year) ? 12 : t.slice(0, 4) < String(year) ? 1 : Math.max(1, Number(t.slice(5, 7)) - 1);
+  const lastByDate = t.slice(0, 4) > String(year) ? 12 : t.slice(0, 4) < String(year) ? 1 : Math.max(1, Number(t.slice(5, 7)) - 1);
+  // With bank statements loaded, count only the months the statements cover, so "on pace for" isn't diluted by months not in yet.
+  const lastTx = tx.reduce((m, x) => Math.max(m, Number(String(x.month).slice(5, 7)) || 0), 0);
+  const lastDone = lastTx ? Math.min(lastByDate, lastTx) : lastByDate;
   const months = [];
   const depositsMonthly = new Set(obligationsFor(c).filter((o) => o.type === 'FED_DEPOSIT' && /^\d{4}-\d{2}$/.test(String(o.period))).map((o) => o.period));
   for (let i = 1; i <= 12; i++) {
@@ -926,6 +947,7 @@ function buildSummary(c, year) {
     income: est ? { total: r2(est.wages + Math.max(0, est.k1)), wages: est.wages, k1: est.k1, profit: plan?.projectedProfit ?? null } : null,
     earned: { wages: S2(runs, 'gross'), dist: r2(-tx.filter((x) => x.category === 'distribution').reduce((a, x) => a + x.amount, 0)), net: S2(runs, 'net'), checks: runs.length },
     taxes, est: est ? { left: r2(Math.max(0, est.projectedTax - est.withholding - est.totalPaid)), next: est.nextDue ? [est.nextDue.dueDate, est.recommendedNext] : null } : null,
+    payroll: yearsFor(c).includes(year), unc: [tx.filter((x) => x.category === 'uncategorized').length, r2(tx.filter((x) => x.category === 'uncategorized').reduce((a, x) => a + Math.abs(x.amount), 0))],
     months, setup: setupFor(c).map((s) => [s.label, s.status === 'done' ? 1 : 0]), sched,
     books: { income: books.income, expense: books.expense, net: books.net, cats, q: booksSummary(c, year).openQuestions.slice(0, 10).map((q) => [q.date, q.description, q.amount, q.question]) },
   };
@@ -1103,8 +1125,9 @@ function summaryView(s, shared) {
   const taxes = s.taxes || [];
   const projTax = taxes.every((x) => x[2] != null) ? taxes.reduce((a, x) => a + Number(x[2]), 0) : null;
   const paidTax = taxes.reduce((a, x) => a + Number(x[3] || 0), 0);
+  const noPayroll = s.payroll === false;
   return `<p class="asof">${h(s.year)} · as of ${h(fmtDate(s.asOf))}</p>
-<div class="hcards three big">
+${noPayroll ? `<p class="muted small">Payroll for ${h(s.year)} wasn't run here, so this year shows the books from bank statements only.</p>` : `<div class="hcards three big">
   <div class="hc in"><span>Projected income this year</span><b>${s.income ? m(s.income.total) : '—'}</b><small>${s.income ? `Wages ${m(s.income.wages)} + Distributions ${m(Math.max(0, s.income.k1))}` : 'Set the pay schedule to see this'}</small></div>
   <div class="hc tax"><span>Projected tax this year</span><b>${projTax == null ? '—' : m(projTax)}</b><small>All taxes added together</small></div>
   <div class="hc ok"><span>Tax paid so far</span><b>${m(paidTax)}</b>${projTax ? `${bar(paidTax, projTax)}<small>${Math.round((paidTax / projTax) * 100)}% of the year's tax</small>` : '<small>Across all taxes</small>'}</div>
@@ -1126,8 +1149,9 @@ ${(() => {
 <li>${a.other ? `${m(a.other)} of other income besides this S-corp` : 'No income besides this S-corp'}</li>
 </ul><p>Federal income tax "paid" includes what's withheld from your paychecks plus any estimated payments.</p></div>`;
 })()}
-</section>
+</section>`}
 <section class="card"><h2>Books</h2>
+${s.unc && s.unc[0] ? `<p class="flash warn small">${s.unc[0]} transaction(s) totaling ${m(s.unc[1])} still need a category, so they aren't counted yet. Profit will change once they're sorted (Books, Full details or the Issues tab).</p>` : ''}
 ${booksPanels(s)}
 </section>
 <section class="card"><h2>Financial analysis</h2>
@@ -1433,8 +1457,9 @@ const ACT = {
   },
   async restore(fd, files) {
     if (!files.length) throw new Error('Choose a backup file.');
-    await store.restore(await files[0].text());
-    flash('Restored.');
+    const r = await store.restore(await files[0].text());
+    M = new Map();
+    flash(r?.merged ? `Bank data loaded: ${r.added} new transaction(s) added. Nothing else was changed.` : 'Restored.');
   },
   async month(fd, files, ds) {
     const slug = curSlug(), m = ds.m, id = `${slug}:${m}`;
