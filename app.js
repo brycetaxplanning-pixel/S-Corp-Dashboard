@@ -1,8 +1,8 @@
 // Payroll dashboard for single-member S-corp clients.
 // Data lives in this page's private database (db); proof files in its asset store.
 // All tax math comes from ./engine (same code as the tested server version).
-import * as E from './engine/index.js?v=1798253992';
-import * as store from './store.js?v=1798253992';
+import * as E from './engine/index.js?v=1798254200';
+import * as store from './store.js?v=1798254200';
 
 {
 const app = document.getElementById('app');
@@ -155,13 +155,13 @@ function annualFilings(c) {
   const mk = (type, period, dueDate, title, note = '') => ({ key: `${c.slug}:${type}:${period}`, clientSlug: c.slug, type, period: String(period), dueDate, amount: null, title, note });
   const out = [];
   for (let t = Math.min(firstS, sy - 1); t <= last; t++) {
-    out.push(mk('F1040', t, E.rollForward(`${t + 1}-04-15`), `Form 1040 ${t}`, 'Extension (Form 4868) moves it to Oct 15'));
+    out.push(mk('F1040', t, (`${t + 1}-04-15`), `Form 1040 ${t}`, 'Extension (Form 4868) moves it to Oct 15'));
     if (t >= firstS) {
-      out.push(mk('F1120S', t, E.rollForward(`${t + 1}-03-15`), `Form 1120-S and K-1 ${t}`, 'Extension (Form 7004) moves it to Sep 15'));
-      out.push(mk('F1099', t, E.rollForward(`${t + 1}-01-31`), `1099-NEC ${t}`, 'Only if contractors were paid $2,000 or more'));
+      out.push(mk('F1120S', t, (`${t + 1}-03-15`), `Form 1120-S and K-1 ${t}`, 'Extension (Form 7004) moves it to Sep 15'));
+      out.push(mk('F1099', t, (`${t + 1}-01-31`), `1099-NEC ${t}`, 'Only if contractors were paid $2,000 or more'));
     }
   }
-  for (let y = sy; y <= last + 1; y++) out.push(mk('FL_ANNUAL', y, E.rollForward(`${y}-05-01`), `Florida annual report ${y}`, 'Sunbiz. $400 late fee after May 1'));
+  for (let y = sy; y <= last + 1; y++) out.push(mk('FL_ANNUAL', y, (`${y}-05-01`), `Florida annual report ${y}`, 'Sunbiz. $400 late fee after May 1, no exceptions'));
   return out;
 }
 function obligationsFor(c) {
@@ -991,7 +991,7 @@ function summaryView(s, shared) {
   const paidTax = taxes.reduce((a, x) => a + Number(x[3] || 0), 0);
   return `<p class="asof">${h(s.year)} · as of ${h(fmtDate(s.asOf))}</p>
 <div class="hcards three big">
-  <div class="hc in"><span>Projected income this year</span><b>${s.income ? m(s.income.total) : '—'}</b><small>${s.income ? `Wages ${m(s.income.wages)} + distributions ${m(Math.max(0, s.income.k1))}` : 'Set the pay schedule to see this'}</small></div>
+  <div class="hc in"><span>Projected income this year</span><b>${s.income ? m(s.income.total) : '—'}</b><small>${s.income ? `Wages ${m(s.income.wages)} + Distributions ${m(Math.max(0, s.income.k1))}` : 'Set the pay schedule to see this'}</small></div>
   <div class="hc tax"><span>Projected tax this year</span><b>${projTax == null ? '—' : m(projTax)}</b><small>All taxes added together</small></div>
   <div class="hc ok"><span>Tax paid so far</span><b>${m(paidTax)}</b>${projTax ? `${bar(paidTax, projTax)}<small>${Math.round((paidTax / projTax) * 100)}% of the year's tax</small>` : '<small>Across all taxes</small>'}</div>
 </div>

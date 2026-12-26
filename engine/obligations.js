@@ -61,8 +61,8 @@ export function generateObligations(client, year, payruns = []) {
 
   const futa = futaDeposits({ year, payruns });
   for (const d of futa.deposits) out.push(ob(client, 'FUTA_DEPOSIT', d.period, d.dueDate, { amount: d.amount }));
-  out.push(ob(client, 'F940', String(year), rollForward(ymd(year + 1, 1, 31)), { note: 'February 10 if all FUTA was deposited on time' }));
-  out.push(ob(client, 'W2W3', String(year), rollForward(ymd(year + 1, 1, 31)), { note: 'Give the owner their W-2 and file W-2/W-3 in SSA Business Services Online' }));
+  out.push(ob(client, 'F940', String(year), (ymd(year + 1, 1, 31)), { note: 'February 10 if all FUTA was deposited on time' }));
+  out.push(ob(client, 'W2W3', String(year), (ymd(year + 1, 1, 31)), { note: 'Give the owner their W-2 and file W-2/W-3 in SSA Business Services Online' }));
 
   for (let m = startMonth; m <= 12; m++) {
     const period = `${year}-${String(m).padStart(2, '0')}`;
@@ -85,9 +85,9 @@ export function adpHandoffObligations(client) {
   return [
     ob(client, 'F941', '2026-Q4', form941DueDate(2026, 4), { note }),
     ob(client, 'RT6', '2026-Q4', form941DueDate(2026, 4), { note }),
-    ob(client, 'F940', '2026', rollForward(ymd(2027, 1, 31)), { note }),
-    ob(client, 'W2W3', '2026', rollForward(ymd(2027, 1, 31)), { note }),
-    ob(client, 'EST_TAX', '2026-4', rollForward(ymd(2027, 1, 15)), { title: '1040-ES #4 for 2026' }),
+    ob(client, 'F940', '2026', (ymd(2027, 1, 31)), { note }),
+    ob(client, 'W2W3', '2026', (ymd(2027, 1, 31)), { note }),
+    ob(client, 'EST_TAX', '2026-4', (ymd(2027, 1, 15)), { title: '1040-ES #4 for 2026' }),
   ];
 }
 

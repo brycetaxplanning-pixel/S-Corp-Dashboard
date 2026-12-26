@@ -10,13 +10,13 @@ import { getTables } from './taxTables.js';
 import { r2 } from './paycheck.js';
 
 export function form941DueDate(year, quarter) {
-  if (quarter === 4) return rollForward(ymd(year + 1, 1, 31));
+  if (quarter === 4) return (ymd(year + 1, 1, 31));
   const m = quarter * 3 + 1;
-  return rollForward(ymd(year, m, lastDayOfMonth(year, m)));
+  return (ymd(year, m, lastDayOfMonth(year, m)));
 }
 
 export function monthlyDepositDueDate(year, month) {
-  return month === 12 ? rollForward(ymd(year + 1, 1, 15)) : rollForward(ymd(year, month + 1, 15));
+  return month === 12 ? (ymd(year + 1, 1, 15)) : (ymd(year, month + 1, 15));
 }
 
 /**

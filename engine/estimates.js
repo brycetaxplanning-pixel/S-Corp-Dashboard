@@ -24,10 +24,10 @@ export function bracketTax(taxable, starts) {
 
 export function estimatedTaxDueDates(year) {
   return [
-    { n: 1, dueDate: rollForward(ymd(year, 4, 15)) },
-    { n: 2, dueDate: rollForward(ymd(year, 6, 15)) },
-    { n: 3, dueDate: rollForward(ymd(year, 9, 15)) },
-    { n: 4, dueDate: rollForward(ymd(year + 1, 1, 15)) },
+    { n: 1, dueDate: (ymd(year, 4, 15)) },
+    { n: 2, dueDate: (ymd(year, 6, 15)) },
+    { n: 3, dueDate: (ymd(year, 9, 15)) },
+    { n: 4, dueDate: (ymd(year + 1, 1, 15)) },
   ];
 }
 

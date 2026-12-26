@@ -113,7 +113,7 @@ export const TAX_TABLES = {
     withholdingOfficial: false,
     brackets: BRACKETS_2027,
     stdDeduction: STD_2027,
-    qbiThreshold: { single: 208325, mfj: 416650, hoh: 208325, mfs: 208325 },
+    qbiThreshold: { single: 208300, mfj: 416600, hoh: 208300, mfs: 208325 },
     sources: ['Rev. Proc. 2026-35', 'SSA 2027 wage base $192,300', 'Withholding tables PROVISIONAL until 2027 Pub 15-T is released'],
   },
 };
