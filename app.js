@@ -1,8 +1,8 @@
 // Payroll dashboard for single-member S-corp clients.
 // Data lives in this page's private database (db); proof files in its asset store.
 // All tax math comes from ./engine (same code as the tested server version).
-import * as E from './engine/index.js?v=1798254279';
-import * as store from './store.js?v=1798254279';
+import * as E from './engine/index.js?v=1798254390';
+import * as store from './store.js?v=1798254390';
 
 {
 const app = document.getElementById('app');
@@ -911,6 +911,7 @@ function buildSummary(c, year) {
   }
   return {
     v: 4, name: c.name, entity: c.entity || '', year, asOf: t, lastDone,
+    assume: { fs: c.est?.filingStatus || (c.w4?.filingStatus === 'mfj' ? 'mfj' : c.w4?.filingStatus === 'hoh' ? 'hoh' : 'single'), pct: Math.round((Number(c.wagePct) || 0.4) * 100), other: Number(c.est?.otherIncome) || 0, credits: Number(c.est?.credits) || 0 },
     income: est ? { total: r2(est.wages + Math.max(0, est.k1)), wages: est.wages, k1: est.k1, profit: plan?.projectedProfit ?? null } : null,
     earned: { wages: S2(runs, 'gross'), dist: r2(-tx.filter((x) => x.category === 'distribution').reduce((a, x) => a + x.amount, 0)), net: S2(runs, 'net'), checks: runs.length },
     taxes, est: est ? { left: r2(Math.max(0, est.projectedTax - est.withholding - est.totalPaid)), next: est.nextDue ? [est.nextDue.dueDate, est.recommendedNext] : null } : null,
@@ -1002,7 +1003,16 @@ ${s.est?.next && Number(s.est.next[1]) > 0 ? `<div class="callout"><span>Next th
 ${taxes.map((x) => `<div class="taxrow"><span><b>${h(x[0])}</b><small>${h(x[1])}</small></span><span>${x[2] == null ? '—' : m(x[2])}</span><span class="paid">${m(x[3])}</span><span class="left">${x[2] == null ? '—' : m(Math.max(0, Number(x[2]) - Number(x[3])))}</span></div>`).join('')}
 <div class="taxrow total"><span><b>Total</b></span><span>${projTax == null ? '—' : m(projTax)}</span><span class="paid">${m(paidTax)}</span><span class="left">${projTax == null ? '—' : m(Math.max(0, projTax - paidTax))}</span></div>
 </div>
-<p class="muted small">Projected and Left are estimates: they assume this year's projected profit, with ${Math.round((Number(client(curSlug())?.wagePct) || 0.4) * 100)}% paid as wages and the rest as distributions. Left = Projected − Paid so far, and changes as the books come in. Federal income tax "paid" includes what's withheld from your paychecks plus any estimated payments.</p>
+${(() => {
+  const a = s.assume || { fs: 'single', pct: 40, other: 0, credits: 0 };
+  const FS = { single: 'Single', mfj: 'Married filing jointly', hoh: 'Head of household', mfs: 'Married filing separately' };
+  return `<div class="disclaimer"><b>Disclaimer</b><p>Projected and Left are estimates, not exact figures. They give you a clear ballpark, but your actual tax will be different. They assume:</p><ul>
+<li>This year's projected profit, with ${a.pct}% paid as wages and the rest as Distributions</li>
+<li>${h(FS[a.fs] || 'Single')} filing status and the standard deduction</li>
+<li>${a.credits ? `${m(a.credits)} of tax credits` : 'No child tax credit or any other credits'}</li>
+<li>${a.other ? `${m(a.other)} of other income besides this S-corp` : 'No income besides this S-corp'}</li>
+</ul><p>Federal income tax "paid" includes what's withheld from your paychecks plus any estimated payments.</p></div>`;
+})()}
 </section>
 <section class="card"><h2>Books</h2>
 ${booksPanels(s)}
