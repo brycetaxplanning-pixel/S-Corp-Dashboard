@@ -1,8 +1,8 @@
 // Payroll dashboard for single-member S-corp clients.
 // Data lives in this page's private database (db); proof files in its asset store.
 // All tax math comes from ./engine (same code as the tested server version).
-import * as E from './engine/index.js?v=1798249965';
-import * as store from './store.js?v=1798249965';
+import * as E from './engine/index.js?v=1798250080';
+import * as store from './store.js?v=1798250080';
 
 {
 const app = document.getElementById('app');
@@ -977,9 +977,9 @@ ${expRows.length ? `<h3 class="small muted">Where the money went</h3>${expRows.m
     quarter: [1, 2, 3, 4].map((q) => [`q${q}`, `Q${q}`, agg(ms.filter((x) => qOf(x[0]) === q)), q > 1 ? agg(ms.filter((x) => qOf(x[0]) === q - 1)) : null, q === qOf(finished)]),
     year: [[`y`, String(s.year), agg(ms), null, true]],
   };
-  const mode = 'month';
-  return `<div class="modes">${[['month', 'Month'], ['quarter', 'Quarter'], ['year', 'Year']].map(([k, l]) => `<button data-pmode="${k}"${k === mode ? ' aria-current="true"' : ''}>${l}</button>`).join('')}</div>
-${Object.entries(groups).map(([k, list]) => `<div class="mpicks" data-for="${k}"${k === mode ? '' : ' hidden'}>${list.length > 1 ? list.map((x) => `<button data-mpick="${x[0]}"${x[4] ? ' aria-current="true"' : ''}>${h(x[1])}</button>`).join('') : ''}</div>
+  const mode = 'year';
+  return `<div class="modes">${[['year', 'Annual'], ['quarter', 'Quarter'], ['month', 'Month']].map(([k, l]) => `<button data-pmode="${k}"${k === mode ? ' aria-current="true"' : ''}>${l}</button>`).join('')}</div>
+${Object.entries(groups).map(([k, list]) => `<div class="mpicks" data-for="${k}"${k === mode && list.length > 1 ? '' : ' hidden'}>${list.length > 1 ? list.map((x) => `<button data-mpick="${x[0]}"${x[4] ? ' aria-current="true"' : ''}>${h(x[1])}</button>`).join('') : ''}</div>
 ${list.map((x) => `<div class="mpanel" data-mp="${x[0]}" data-g="${k}" data-def="${x[4] ? 1 : 0}"${k === mode && x[4] ? '' : ' hidden'}>${cards(x[2])}${details(x[2], x[3])}</div>`).join('')}`).join('')}`;
 }
 function summaryView(s, shared) {
@@ -1004,12 +1004,6 @@ ${taxes.map((x) => `<div class="taxrow"><span><b>${h(x[0])}</b><small>${h(x[1])}
 </section>
 <section class="card"><h2>Books</h2>
 ${booksPanels(s)}
-</section>
-<section class="card"><h2>What's coming up</h2>
-${(s.sched || []).length ? `<ul class="plain">${s.sched.map((x) => `<li class="chk ${x[2] ? 'ok' : x[1] < todayISO() ? 'bad' : 'na'}"><span class="dot" aria-hidden="true"></span><span>${h(x[0])}</span><span class="v">${dueTag(String(x[1]), !!x[2], '')}</span></li>`).join('')}</ul>` : '<p class="muted">Nothing scheduled yet.</p>'}
-</section>
-<section class="card"><h2>Setup ${(s.setup || []).some((x) => !x[1]) ? `<span class="muted small">${s.setup.filter((x) => !x[1]).length} of ${s.setup.length} left</span>` : '<span class="pill done">All done ✓</span>'}</h2>
-${(s.setup || []).some((x) => !x[1]) ? `<ol class="plain">${s.setup.map((x, i) => `<li class="chk ${x[1] ? 'ok' : 'na'}"><span class="dot" aria-hidden="true"></span><span>${i + 1}. ${h(x[0])}</span><span class="v">${x[1] ? 'Done' : 'Open'}</span></li>`).join('')}</ol>` : ''}
 </section>
 ${shared ? '' : `<section class="card"><h2>Send to client</h2><p class="small">Makes a private link to this page that your client opens without logging in. The numbers ride inside the link, so send a new one each month.</p><button class="pri" data-share-summary>Send to client</button><div id="shareOut"></div></section>`}`;
 }
