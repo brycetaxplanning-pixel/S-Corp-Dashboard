@@ -1,8 +1,8 @@
 // Payroll dashboard for single-member S-corp clients.
 // Data lives in this page's private database (db); proof files in its asset store.
 // All tax math comes from ./engine (same code as the tested server version).
-import * as E from './engine/index.js?v=1798254200';
-import * as store from './store.js?v=1798254200';
+import * as E from './engine/index.js?v=1798254279';
+import * as store from './store.js?v=1798254279';
 
 {
 const app = document.getElementById('app');
@@ -998,11 +998,11 @@ function summaryView(s, shared) {
 ${s.est?.next && Number(s.est.next[1]) > 0 ? `<div class="callout"><span>Next thing to pay</span><b>${m(s.est.next[1])} estimated tax by ${h(fmtDate(s.est.next[0]))}</b></div>` : ''}
 <section class="card"><h2>Tax Paid Reconciliation</h2>
 <div class="taxrows">
-<div class="taxrow head"><span></span><span>Projected</span><span>Paid so far</span></div>
-${taxes.map((x) => `<div class="taxrow"><span><b>${h(x[0])}</b><small>${h(x[1])}</small></span><span>${x[2] == null ? '—' : m(x[2])}</span><span class="paid">${m(x[3])}</span></div>`).join('')}
-<div class="taxrow total"><span><b>Total</b></span><span>${projTax == null ? '—' : m(projTax)}</span><span class="paid">${m(paidTax)}</span></div>
+<div class="taxrow head"><span></span><span>Projected</span><span>Paid so far</span><span>Left (projected)</span></div>
+${taxes.map((x) => `<div class="taxrow"><span><b>${h(x[0])}</b><small>${h(x[1])}</small></span><span>${x[2] == null ? '—' : m(x[2])}</span><span class="paid">${m(x[3])}</span><span class="left">${x[2] == null ? '—' : m(Math.max(0, Number(x[2]) - Number(x[3])))}</span></div>`).join('')}
+<div class="taxrow total"><span><b>Total</b></span><span>${projTax == null ? '—' : m(projTax)}</span><span class="paid">${m(paidTax)}</span><span class="left">${projTax == null ? '—' : m(Math.max(0, projTax - paidTax))}</span></div>
 </div>
-<p class="muted small">Projected uses ${Math.round((Number(client(curSlug())?.wagePct) || 0.4) * 100)}% of profit as wages and the rest as distributions. Federal income tax "paid" includes what's withheld from your paychecks plus any estimated payments.</p>
+<p class="muted small">Projected and Left are estimates: they assume this year's projected profit, with ${Math.round((Number(client(curSlug())?.wagePct) || 0.4) * 100)}% paid as wages and the rest as distributions. Left = Projected − Paid so far, and changes as the books come in. Federal income tax "paid" includes what's withheld from your paychecks plus any estimated payments.</p>
 </section>
 <section class="card"><h2>Books</h2>
 ${booksPanels(s)}
