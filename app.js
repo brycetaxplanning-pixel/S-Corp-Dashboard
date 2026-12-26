@@ -1,8 +1,8 @@
 // Payroll dashboard for single-member S-corp clients.
 // Data lives in this page's private database (db); proof files in its asset store.
 // All tax math comes from ./engine (same code as the tested server version).
-import * as E from './engine/index.js?v=1798243309';
-import * as store from './store.js?v=1798243309';
+import * as E from './engine/index.js?v=1798247951';
+import * as store from './store.js?v=1798247951';
 
 {
 const app = document.getElementById('app');
