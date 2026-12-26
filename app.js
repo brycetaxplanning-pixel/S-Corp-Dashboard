@@ -1,8 +1,8 @@
 // Payroll dashboard for single-member S-corp clients.
 // Data lives in this page's private database (db); proof files in its asset store.
 // All tax math comes from ./engine (same code as the tested server version).
-import * as E from './engine/index.js?v=1798253254';
-import * as store from './store.js?v=1798253254';
+import * as E from './engine/index.js?v=1798253343';
+import * as store from './store.js?v=1798253343';
 
 {
 const app = document.getElementById('app');
@@ -32,7 +32,7 @@ const STEPS = [
   { step: '2553_accepted', label: 'Form 2553 accepted', hint: 'IRS CP 261 acceptance letter (about 60 days; keep it in progress until it arrives)' },
   { step: 'rt6_number', label: 'Florida RT-6 number', hint: 'Florida DOR registration confirmation or account number letter' },
   { step: 'eftps', label: 'EFTPS enrolled', hint: 'Signed authorization (e.g. Form 8655) and the IRS confirmation letter' },
-  { step: 'w4', label: 'W-4 and pay schedule set', hint: 'Signed W-4; then fill in Settings' },
+  { step: 'w4', label: 'W-4', hint: 'Signed W-4 from the owner' },
   { step: 'fl_new_hire', label: 'Florida new hire report', hint: 'Confirmation from the Florida New Hire Reporting Center (within 20 days of the first paycheck)' },
   { step: 'ssa_bso', label: 'SSA Business Services Online', hint: 'BSO registration or activation code letter' },
   { step: 'efile_service', label: 'Added to e-file service', hint: 'Screenshot of the business in your e-file account' },
