@@ -1,8 +1,8 @@
 // Payroll dashboard for single-member S-corp clients.
 // Data lives in this page's private database (db); proof files in its asset store.
 // All tax math comes from ./engine (same code as the tested server version).
-import * as E from './engine/index.js?v=1798247951';
-import * as store from './store.js?v=1798247951';
+import * as E from './engine/index.js?v=1798248256';
+import * as store from './store.js?v=1798248256';
 
 {
 const app = document.getElementById('app');
@@ -405,6 +405,7 @@ function depositLine(c) {
 <p class="muted small">Florida RT-6 is separate and always paid every quarter.</p>
 <form method="dialog"><button class="pri">Got it</button></form></dialog>`;
 }
+const dmy = (iso) => `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.slice(0, 4)}`;
 function filingsChecklist(c) {
   if (!yearsFor(c).length) return '';
   const t = todayISO();
@@ -425,11 +426,11 @@ function filingsChecklist(c) {
       state += acc ? `<br><span class="st good">Accepted ${h(fmtDate(o.acceptedAt))} ✓</span> ${files(o.acceptProof)}`
         : `<br><span class="st ${follow ? 'late' : 'wait'}">${follow ? 'Follow up: no acceptance yet' : 'Waiting for acceptance'}</span>`;
     }
-    return `<li class="chk sched ${cls}"><span class="dot" aria-hidden="true"></span><span>${h(scheduleLabel(o))}${/ADP/.test(o.note || '') ? ' <span class="muted small">(ADP files)</span>' : ''}</span><span class="v">${dueTag(o.dueDate, false)}</span>${state ? `<span class="why">${state}</span>` : ''}</li>`;
+    return `<tr class="sched ${cls}"><td class="d">${dmy(o.dueDate)}</td><td>${h(scheduleLabel(o))}${/ADP/.test(o.note || '') ? ' <span class="muted small">(ADP files)</span>' : ''}${state ? `<div class="why">${state}</div>` : ''}</td></tr>`;
   };
   return `<section class="card"><h2>Tax schedule</h2>
 ${depositLine(c)}
-${shown.length ? `<ul class="plain">${shown.map(row).join('')}</ul>` : '<p class="muted">Nothing scheduled yet. Set the pay schedule in Settings.</p>'}
+${shown.length ? `<table class="schedtab"><thead><tr><th>Date</th><th>Form</th></tr></thead><tbody>${shown.map(row).join('')}</tbody></table>` : '<p class="muted">Nothing scheduled yet. Set the pay schedule in Settings.</p>'}
 </section>`;
 }
 
