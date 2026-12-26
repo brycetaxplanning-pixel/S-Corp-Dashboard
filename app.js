@@ -1,8 +1,8 @@
 // Payroll dashboard for single-member S-corp clients.
 // Data lives in this page's private database (db); proof files in its asset store.
 // All tax math comes from ./engine (same code as the tested server version).
-import * as E from './engine/index.js?v=1798248256';
-import * as store from './store.js?v=1798248256';
+import * as E from './engine/index.js?v=1798249965';
+import * as store from './store.js?v=1798249965';
 
 {
 const app = document.getElementById('app');
@@ -405,7 +405,7 @@ function depositLine(c) {
 <p class="muted small">Florida RT-6 is separate and always paid every quarter.</p>
 <form method="dialog"><button class="pri">Got it</button></form></dialog>`;
 }
-const dmy = (iso) => `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.slice(0, 4)}`;
+const dmy = (iso) => `${iso.slice(5, 7)}/${iso.slice(8, 10)}/${iso.slice(0, 4)}`;
 function filingsChecklist(c) {
   if (!yearsFor(c).length) return '';
   const t = todayISO();
