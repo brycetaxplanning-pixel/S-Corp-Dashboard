@@ -1,8 +1,8 @@
 // Payroll dashboard for single-member S-corp clients.
 // Data lives in this page's private database (db); proof files in its asset store.
 // All tax math comes from ./engine (same code as the tested server version).
-import * as E from './engine/index.js?v=1798261465';
-import * as store from './store.js?v=1798261465';
+import * as E from './engine/index.js?v=1798313884';
+import * as store from './store.js?v=1798313884';
 
 {
 const app = document.getElementById('app');
@@ -714,6 +714,7 @@ function calcTab(c, year, years) {
 <form data-act="calc" id="calcf" class="calcform">
   <div class="calcmodes" role="radiogroup" aria-label="What are you entering?">${[['total', 'Total cash needed'], ['gross', 'Gross wages']].map(([k, l]) => `<label class="mode"><input type="radio" name="mode" value="${k}" data-resubmit${mode === k ? ' checked' : ''}> ${l}</label>`).join('')}</div>
   <label class="amt"><span>${amountLabel}</span><span class="moneyin"><span aria-hidden="true">$</span><input type="number" step="0.01" min="0" name="gross" value="${h(cs.amount ?? '')}" inputmode="decimal" placeholder="0.00"></span><small>${amountHelp}</small></label>
+  <label class="amt"><span>Federal income tax to withhold <em class="muted small">optional</em></span><span class="moneyin"><span aria-hidden="true">$</span><input type="number" step="0.01" min="0" name="fit" value="${h(cs.fit ?? '')}" inputmode="decimal" placeholder="Automatic"></span><small>Leave blank to use the projection (the year's tax + 5%). Enter an amount to withhold exactly that instead.</small></label>
   <button class="pri">Calculate</button>
 </form>`;
   if (!periods) return `${head}<p class="flash warn">This client needs a pay schedule first.</p></section>`;
@@ -729,6 +730,7 @@ ${krow('QBI deduction (20% of distributions)', `−${money0(yr.qbi)}`)}
 ${krow('Taxable income', money0(yr.taxable))}
 ${bracketRows(year, yr.taxable, fs)}
 ${krow('Federal income tax for the year', money0(yr.tax), 'total')}
+${krow(`Withholding target (tax + ${Math.round(yr.cushion * 100)}% so they get a small refund)`, money0(yr.goal))}
 ${krow('Already withheld this year', money0(yr.withheldBefore))}
 ${krow(`Still to withhold, over ${left} paycheck${left > 1 ? 's' : ''}`, money0(yr.stillOwed))}
 </tbody></table>
@@ -746,6 +748,7 @@ ${yr.flags.map((f) => `<p class="flash warn small">${h(f)}</p>`).join('')}
       ytd: E.ytdFrom(saved, year, payDate), fitWithheldYtd: before.reduce((a, p) => a + (Number(p.fit) || 0), 0),
       paychecksLeft: left, profit: Number(cs.profit ?? profitSaved) || 0,
       rt6Rate: c.rt6Rate, filingStatus: fs, otherIncome: Number(c.est?.otherIncome) || 0, credits: Number(c.est?.credits) || 0,
+      fitOverride: cs.fit === '' || cs.fit === undefined || cs.fit === null ? null : Number(cs.fit),
     });
   } catch (e) { return `${head}<p class="flash err">${h(e.message)}</p></section>${profitBox(null)}`; }
   const e = r.employee, er = r.employer, p = r.pay, yr = { ...r.year_, gross: r.gross, provisional: r.provisionalTables };
@@ -779,7 +782,7 @@ ${krow(`RT-6 (${rt6pct}%, first $7,000)${rt6Known(c) ? '' : ' · rate not confir
 ${krow('Total', money(er.total), 'total')}
 </tbody></table>
 </div>
-<div class="callout"><span>Federal income tax withholding</span><b>${money(e.fit)} this paycheck</b><small>${noProfit ? 'No profit estimate for the year yet, so this only covers tax on the wages. Add the estimate under Yearly picture. ' : ''}${e.fitExtra > 0 ? `The IRS table amount for the W-4 is ${money(e.fitTable)}. Put an extra <b>${money(e.fitExtra)}</b> per paycheck on the owner's W-4, Step 4(c), so the whole year's tax is covered through payroll.` : "This is the IRS table amount for the owner's W-4, and it already covers the projected tax."}${yr.shortThisCheck > 0 ? ` This paycheck is too small to withhold the full ${money(yr.perCheckTarget)}; ${money(yr.shortThisCheck)} still needs to be covered.` : ''}</small></div>
+<div class="callout"><span>Federal income tax withholding${e.fitManual ? ' · your amount' : ''}</span><b>${money(e.fit)} this paycheck</b><small>${e.fitManual ? `You set this amount. The projection would withhold ${money(e.fitAuto)}.${e.fitBelowTable > 0 ? ` That's ${money(e.fitBelowTable)} below the IRS table amount for the owner's W-4 (${money(e.fitTable)}), so update the W-4 to match.` : e.fit > e.fitTable ? ` Put the extra ${money(r2(e.fit - e.fitTable))} on the owner's W-4, Step 4(c).` : ''}${Number(cs.fit) > e.fit ? ` Capped at ${money(e.fit)}, which is what's left of the paycheck after Social Security and Medicare.` : ''}</small></div>` : `${noProfit ? 'No profit estimate for the year yet, so this only covers tax on the wages. Add the estimate under Yearly picture. ' : ''}${e.fitExtra > 0 ? `The IRS table amount for the W-4 is ${money(e.fitTable)}. Put an extra <b>${money(e.fitExtra)}</b> per paycheck on the owner's W-4, Step 4(c), so the year's tax plus a 5% cushion is covered through payroll.` : "This is the IRS table amount for the owner's W-4, and it already covers the projected tax."}${yr.shortThisCheck > 0 ? ` This paycheck is too small to withhold the full ${money(yr.perCheckTarget)}; ${money(yr.shortThisCheck)} still needs to be covered.` : ''}</small></div>`}
 </section>
 ${profitBox(yr)}`;
 }
@@ -1328,7 +1331,7 @@ const ACT = {
   },
   async calc(fd) {
     const slug = curSlug();
-    S.calc = { slug, mode: fd.mode === 'gross' ? 'gross' : 'total', amount: fd.gross ?? '', profit: fd.profit ?? '' };
+    S.calc = { slug, mode: fd.mode === 'gross' ? 'gross' : 'total', amount: fd.gross ?? '', profit: fd.profit ?? '', fit: fd.fit ?? '' };
     const c = client(slug);
     const prof = fd.profit === '' || fd.profit === undefined ? null : Number(fd.profit);
     if (prof !== (c.manualProfit ?? null) && Number.isFinite(prof ?? 0)) {

@@ -14,7 +14,7 @@ const pick = (a) => a[Math.floor(rnd() * a.length)];
 const money = (lo, hi) => r2(lo + rnd() * (hi - lo));
 
 test('hand-checked: $5,000 monthly, $150,000 profit, single, 2027', () => {
-  const r = payrollCalc({ year: 2027, mode: 'gross', amount: 5000, periodsPerYear: 12, w4: W4, paychecksLeft: 12, profit: 150000, rt6Rate: 0.027 });
+  const r = payrollCalc({ year: 2027, mode: 'gross', amount: 5000, periodsPerYear: 12, w4: W4, paychecksLeft: 12, profit: 150000, rt6Rate: 0.027, cushion: 0 });
   // Year: wages 60,000; employer taxes 3,720 + 870 + 42 + 189 = 4,821; K-1 85,179; AGI 145,179
   // taxable = 145,179 - 16,600 - 17,035.80 = 111,543.20; tax = 1,280 + 4,707 + 12,562 + 580.37 = 19,129.37
   assert.equal(r.year_.employerTaxes, 4821);
@@ -121,8 +121,8 @@ test('a full year per pay schedule withholds the whole projected tax and stops a
         ytd = { gross: r2(ytd.gross + gross), ssWages: r2(Math.min(192300, ytd.ssWages + gross)), medicareWages: r2(ytd.medicareWages + gross), futaWages: r2(Math.min(7000, ytd.futaWages + gross)), rt6Wages: r2(Math.min(7000, ytd.rt6Wages + gross)) };
       }
       const tag = `${periods}/yr profit ${profit}`;
-      near(fitYtd, Math.max(last.year_.tax, fitYtd - 0.001), 0.011, `withheld vs projected ${tag}`);
-      near(fitYtd, last.year_.tax, 1, `full-year withholding ${tag}`);
+      near(last.year_.goal, r2(last.year_.tax * 1.05), 0.011, `goal is tax + 5% ${tag}`);
+      near(fitYtd, last.year_.goal, 1, `full-year withholding hits tax + 5% ${tag}`);
       near(ss, r2(Math.min(gross * periods, 192300) * 0.062), 0.005 * periods + 0.01, `SS for the year (per-check rounding, 941 line 7) ${tag}`);
       near(futa, 42, 0.005 * periods + 0.01, `FUTA for the year ${tag}`);
       near(rt6, 189, 0.005 * periods + 0.01, `RT-6 for the year ${tag}`);
@@ -142,4 +142,27 @@ test('grossFromTotal round-trips across the board', () => {
 test('a typo in the RT-6 rate or filing status is stopped, not calculated', () => {
   assert.throws(() => payrollCalc({ year: 2027, amount: 5000, periodsPerYear: 12, w4: W4, rt6Rate: 2.7 }), /RT-6 rate/);
   assert.throws(() => payrollCalc({ year: 2027, amount: 5000, periodsPerYear: 12, w4: W4, filingStatus: 'married' }), /filing status/);
+});
+
+test('5% cushion: $5,000 monthly, $150,000 profit withholds $1,673.82 (19,129.37 × 1.05 ÷ 12)', () => {
+  const r = payrollCalc({ year: 2027, amount: 5000, periodsPerYear: 12, w4: W4, paychecksLeft: 12, profit: 150000, rt6Rate: 0.027 });
+  assert.equal(r.year_.goal, 20085.84);
+  assert.equal(r.employee.fit, 1673.82);
+  assert.equal(r.pay.total, 5547.5); // withholding never changes the total cash needed
+});
+
+test('manual withholding: used as entered, only net pay and the IRS deposit move', () => {
+  const base = { year: 2027, mode: 'total', amount: 5547.5, periodsPerYear: 12, w4: W4, paychecksLeft: 12, profit: 150000, rt6Rate: 0.027 };
+  const auto = payrollCalc(base), man = payrollCalc({ ...base, fitOverride: 1000 });
+  assert.equal(man.employee.fit, 1000);
+  assert.ok(man.employee.fitManual);
+  assert.equal(man.gross, auto.gross);
+  assert.equal(man.pay.total, auto.pay.total);
+  assert.equal(man.employee.net, r2(auto.employee.net + auto.employee.fit - 1000));
+  assert.equal(man.pay.toIrs, r2(auto.pay.toIrs - auto.employee.fit + 1000));
+  const zero = payrollCalc({ ...base, fitOverride: 0 });
+  assert.equal(zero.employee.fit, 0);
+  assert.equal(zero.employee.fitBelowTable, zero.employee.fitTable);
+  const huge = payrollCalc({ ...base, fitOverride: 99999 });
+  assert.ok(huge.employee.net >= 0, 'never more than the paycheck');
 });
