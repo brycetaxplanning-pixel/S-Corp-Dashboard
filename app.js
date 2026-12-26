@@ -1,8 +1,8 @@
 // Payroll dashboard for single-member S-corp clients.
 // Data lives in this page's private database (db); proof files in its asset store.
 // All tax math comes from ./engine (same code as the tested server version).
-import * as E from './engine/index.js?v=1798250080';
-import * as store from './store.js?v=1798250080';
+import * as E from './engine/index.js?v=1798253254';
+import * as store from './store.js?v=1798253254';
 
 {
 const app = document.getElementById('app');
@@ -26,6 +26,7 @@ const FREQ = { weekly: 'Weekly', biweekly: 'Every 2 weeks', semimonthly: 'Twice 
 const HEALTH = { overdue: 'Overdue', soon: 'Due soon', ok: 'Upcoming', done: 'On time', late: 'Late' };
 const COLOR = { red: 'Needs attention', yellow: 'Coming up', green: 'On track', gray: 'Not active' };
 const STEPS = [
+  { step: 'formed', label: 'LLC formed', hint: 'Articles of Organization filed on Sunbiz' },
   { step: 'ein', label: 'EIN obtained', hint: 'IRS CP 575 letter or EIN confirmation page' },
   { step: '2553_signed', label: 'Form 2553 signed', hint: 'Signed Form 2553 and the fax or mail confirmation' },
   { step: '2553_accepted', label: 'Form 2553 accepted', hint: 'IRS CP 261 acceptance letter (about 60 days; keep it in progress until it arrives)' },
@@ -205,7 +206,9 @@ function needBy(c, step) {
   return c.startDate;
 }
 function setupFor(c) {
-  return STEPS.map((s) => ({ ...s, status: 'open', proof: [], needBy: needBy(c, s.step), ...(c.setup?.[s.step] || {}) }));
+  // A company with an EIN was already formed.
+  const formedDefault = c.setup?.ein?.status === 'done' ? 'done' : 'open';
+  return STEPS.map((s) => ({ ...s, status: s.step === 'formed' ? formedDefault : 'open', proof: [], needBy: needBy(c, s.step), ...(c.setup?.[s.step] || {}) }));
 }
 function clientHealth(c) {
   return memo(`health:${c.slug}`, () => {
