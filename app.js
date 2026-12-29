@@ -1,8 +1,8 @@
 // Payroll dashboard for single-member S-corp clients.
 // Data lives in this page's private database (db); proof files in its asset store.
 // All tax math comes from ./engine (same code as the tested server version).
-import * as E from './engine/index.js?v=1798313884';
-import * as store from './store.js?v=1798313884';
+import * as E from './engine/index.js?v=1798502979';
+import * as store from './store.js?v=1798502979';
 
 {
 const app = document.getElementById('app');
@@ -782,6 +782,17 @@ ${krow(`RT-6 (${rt6pct}%, first $7,000)${rt6Known(c) ? '' : ' · rate not confir
 ${krow('Total', money(er.total), 'total')}
 </tbody></table>
 </div>
+${(() => {
+  const actualCheck = r2(Math.max(0, yr.tax - yr.withheldBefore) / left);
+  const pct = Math.round(yr.cushion * 100);
+  return `<table class="taxcomp"><caption>Owner's federal income tax</caption>
+<thead><tr><th></th><th>Actual tax</th><th>With ${pct}% cushion</th></tr></thead><tbody>
+<tr><th>For the year</th><td>${money(yr.tax)}</td><td>${money(yr.goal)}</td></tr>
+<tr><th>Per paycheck (${left} left${yr.withheldBefore > 0 ? ', after what\'s already withheld' : ''})</th><td>${money(actualCheck)}</td><td>${money(yr.perCheckTarget)}</td></tr>
+<tr class="cush"><th>The ${pct}% cushion</th><td></td><td>+${money(r2(yr.goal - yr.tax))} a year · +${money(r2(yr.perCheckTarget - actualCheck))} a check</td></tr>
+</tbody></table>
+<p class="muted small">Actual tax is the projected federal income tax on the owner's 1040 for ${year} (wages + distributions; breakdown under Yearly picture). The cushion is extra so they get a small refund instead of owing.</p>`;
+})()}
 <div class="callout"><span>Federal income tax withholding${e.fitManual ? ' · your amount' : ''}</span><b>${money(e.fit)} this paycheck</b><small>${e.fitManual ? `You set this amount. The projection would withhold ${money(e.fitAuto)}.${e.fitBelowTable > 0 ? ` That's ${money(e.fitBelowTable)} below the IRS table amount for the owner's W-4 (${money(e.fitTable)}), so update the W-4 to match.` : e.fit > e.fitTable ? ` Put the extra ${money(r2(e.fit - e.fitTable))} on the owner's W-4, Step 4(c).` : ''}${Number(cs.fit) > e.fit ? ` Capped at ${money(e.fit)}, which is what's left of the paycheck after Social Security and Medicare.` : ''}</small></div>` : `${noProfit ? 'No profit estimate for the year yet, so this only covers tax on the wages. Add the estimate under Yearly picture. ' : ''}${e.fitExtra > 0 ? `The IRS table amount for the W-4 is ${money(e.fitTable)}. Put an extra <b>${money(e.fitExtra)}</b> per paycheck on the owner's W-4, Step 4(c), so the year's tax plus a 5% cushion is covered through payroll.` : "This is the IRS table amount for the owner's W-4, and it already covers the projected tax."}${yr.shortThisCheck > 0 ? ` This paycheck is too small to withhold the full ${money(yr.perCheckTarget)}; ${money(yr.shortThisCheck)} still needs to be covered.` : ''}</small></div>`}
 </section>
 ${profitBox(yr)}`;
