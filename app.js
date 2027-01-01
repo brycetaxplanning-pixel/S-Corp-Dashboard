@@ -1,8 +1,8 @@
 // Payroll dashboard for single-member S-corp clients.
 // Data lives in this page's private database (db); proof files in its asset store.
 // All tax math comes from ./engine (same code as the tested server version).
-import * as E from './engine/index.js?v=1798502979';
-import * as store from './store.js?v=1798502979';
+import * as E from './engine/index.js?v=1798763500';
+import * as store from './store.js?v=1798763500';
 
 {
 const app = document.getElementById('app');
@@ -718,7 +718,18 @@ function calcTab(c, year, years) {
   <button class="pri">Calculate</button>
 </form>`;
   if (!periods) return `${head}<p class="flash warn">This client needs a pay schedule first.</p></section>`;
-  const profitBox = (yr) => `<section class="card"><h2>Yearly picture <span class="muted small">sets the withholding</span></h2>
+  const savedBox = `<section class="card"><h2>Saved paychecks ${year}</h2>
+${saved.length ? `<table class="kv calcres"><tbody>
+${krow(`Paychecks saved`, String(saved.length))}
+${krow('Wages paid so far', money(sum(saved, 'gross')))}
+${krow('Federal income tax withheld so far', money(sum(saved, 'fit')))}
+${krow('Wages counted toward the $7,000 FUTA / RT-6 limit', money(Math.min(7000, sum(saved, 'futaWages'))))}
+</tbody></table>
+<div class="scroll"><table class="stacked"><thead><tr><th>Pay date</th><th>Gross</th><th>Federal tax</th><th>Net</th><th>Total cash</th><th></th></tr></thead><tbody>
+${saved.slice().reverse().map((q) => `<tr><td data-l="Pay date">${h(fmtDate(q.payDate))}</td><td data-l="Gross">${money(q.gross)}</td><td data-l="Federal tax">${money(q.fit)}</td><td data-l="Net"><strong>${money(q.net)}</strong></td><td data-l="Total cash">${money(q.totalCost)}</td><td><button class="link small" data-delpay="${h(q.payDate)}">Delete</button></td></tr>`).join('')}
+</tbody></table></div>` : `<p class="muted">None yet. After you run a paycheck, tap <b>Save this paycheck</b> so the next one knows what's already been paid and withheld this year.</p>`}
+</section>`;
+  const profitBox = (yr) => savedBox + `<section class="card"><h2>Yearly picture <span class="muted small">sets the withholding</span></h2>
 <p class="muted small">Federal withholding is sized so the owner's whole federal income tax for ${year} is covered by payroll. That tax depends on what the business makes over the full year, so it uses this estimate. You only need to update it when the estimate changes.</p>
 <div class="calcform"><label class="amt"><span>Expected business profit for ${year}</span><span class="moneyin"><span aria-hidden="true">$</span><input type="number" step="100" min="0" name="profit" form="calcf" value="${h(cs.profit ?? profitSaved ?? '')}" inputmode="decimal" placeholder="0"></span><small>Income minus expenses for the whole year, before the owner's wages. Press Calculate to apply.</small></label></div>
 ${yr ? `<table class="kv"><tbody>
@@ -752,6 +763,12 @@ ${yr.flags.map((f) => `<p class="flash warn small">${h(f)}</p>`).join('')}
     });
   } catch (e) { return `${head}<p class="flash err">${h(e.message)}</p></section>${profitBox(null)}`; }
   const e = r.employee, er = r.employer, p = r.pay, yr = { ...r.year_, gross: r.gross, provisional: r.provisionalTables };
+  {
+    const { ytdAfter, ...pcRec } = E.computePaycheck({ year, gross: r.gross, periodsPerYear: periods, w4: c.w4, ytd: E.ytdFrom(saved, year, payDate), rt6Rate: c.rt6Rate });
+    const dd = dates.find((d) => d.payDate === payDate) || {};
+    const diff = r2(e.fit - pcRec.fit); // the calculator's withholding (automatic or yours) replaces the table amount
+    S.calcSave = { slug: c.slug, year, rec: { ...pcRec, fit: e.fit, fitTable: pcRec.fit, fitManual: !!e.fitManual, employeeTaxes: r2(pcRec.employeeTaxes + diff), net: r2(pcRec.net - diff), liability941: r2(pcRec.liability941 + diff), payDate, periodStart: dd.periodStart || null, periodEnd: dd.periodEnd || null } };
+  }
   const noProfit = !(Number(cs.profit ?? profitSaved) > 0);
   return `${head}
 <div class="hcards three big">
@@ -794,6 +811,7 @@ ${(() => {
 <p class="muted small">Actual tax is the projected federal income tax on the owner's 1040 for ${year} (wages + distributions; breakdown under Yearly picture). The cushion is extra so they get a small refund instead of owing.</p>`;
 })()}
 <div class="callout"><span>Federal income tax withholding${e.fitManual ? ' · your amount' : ''}</span><b>${money(e.fit)} this paycheck</b><small>${e.fitManual ? `You set this amount. The projection would withhold ${money(e.fitAuto)}.${e.fitBelowTable > 0 ? ` That's ${money(e.fitBelowTable)} below the IRS table amount for the owner's W-4 (${money(e.fitTable)}), so update the W-4 to match.` : e.fit > e.fitTable ? ` Put the extra ${money(r2(e.fit - e.fitTable))} on the owner's W-4, Step 4(c).` : ''}${Number(cs.fit) > e.fit ? ` Capped at ${money(e.fit)}, which is what's left of the paycheck after Social Security and Medicare.` : ''}</small></div>` : `${noProfit ? 'No profit estimate for the year yet, so this only covers tax on the wages. Add the estimate under Yearly picture. ' : ''}${e.fitExtra > 0 ? `The IRS table amount for the W-4 is ${money(e.fitTable)}. Put an extra <b>${money(e.fitExtra)}</b> per paycheck on the owner's W-4, Step 4(c), so the year's tax plus a 5% cushion is covered through payroll.` : "This is the IRS table amount for the owner's W-4, and it already covers the projected tax."}${yr.shortThisCheck > 0 ? ` This paycheck is too small to withhold the full ${money(yr.perCheckTarget)}; ${money(yr.shortThisCheck)} still needs to be covered.` : ''}</small></div>`}
+${nextDate ? `<form data-act="savecalc" class="savecalc"><button class="pri">Save this paycheck (${h(fmtDate(payDate))})</button><small class="muted">Once it's paid, save it. The next paycheck then counts what's already been paid and withheld this year.</small></form>` : `<p class="muted small">Every ${year} pay date is saved.</p>`}
 </section>
 ${profitBox(yr)}`;
 }
@@ -1350,6 +1368,15 @@ const ACT = {
       M = new Map();
     }
   },
+  async savecalc() {
+    const slug = curSlug(), sv = S.calcSave;
+    if (!sv || sv.slug !== slug) throw new Error('Press Calculate first.');
+    const id = `${slug}:${sv.rec.payDate}`;
+    if (S.data.payruns[id]) throw new Error('A paycheck for that date is already saved.');
+    await S.db.doc(`payruns/${id}`).set({ ...sv.rec, client: slug, year: sv.year, savedAt: new Date().toISOString() });
+    M = new Map(); S.calcSave = null;
+    flash(`Saved the ${fmtDate(sv.rec.payDate)} paycheck: ${money(sv.rec.net)} net to the owner. The calculator is now on the next paycheck.`);
+  },
   async preview(fd) { S.preview = { slug: curSlug(), payDate: fd.payDate, gross: fd.gross }; },
   async savepay(fd, files, ds) {
     const c = client(curSlug());
@@ -1607,7 +1634,7 @@ app.addEventListener('click', async (e) => {
   else if (b.dataset.delpay) {
     const id = `${curSlug()}:${b.dataset.delpay}`;
     const ob = S.data.obligations[`${curSlug()}:PAYROLL_RUN:${b.dataset.delpay}`];
-    if (ob?.status === 'done') { flash('This paycheck is marked done with proof. Reopen it on the Deadlines tab first.', 'err'); render(true); return; }
+    if (ob?.status === 'done') { flash('This paycheck is marked done with proof. Reopen it on the Tax schedule first.', 'err'); render(true); return; }
     if (b.dataset.confirm !== '1') { b.dataset.confirm = '1'; b.textContent = 'Tap again to delete'; return; }
     try { await S.db.doc(`payruns/${id}`).delete(); flash('Paycheck deleted.'); } catch (err) { flash(err?.message || String(err), 'err'); }
     render(true);
